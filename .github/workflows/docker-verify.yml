@@ -618,12 +618,17 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.2.2
 
+      - name: Install uv (pinned)
+        uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78  # v7.1.1
+        with:
+          version: "0.11.26"
+          enable-cache: false
+
       - name: Prepare the audit toolchain
         run: |
           set -euo pipefail
-          # uv ships with the runner image and resolves with metadata only, so no
-          # pip subprocess is involved (that is what made earlier attempts produce
-          # no report at all).
+          # uv resolves with metadata only, so no pip subprocess is involved (that is
+          # what made earlier attempts write no report at all).
           if ! command -v uv >/dev/null 2>&1; then
             echo "::error title=uv-missing::uv is required to compile the dependency locks"
             exit 1
