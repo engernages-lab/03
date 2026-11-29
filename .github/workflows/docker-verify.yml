@@ -500,51 +500,8 @@ jobs:
       # Scanners are report-only in this phase: findings are archived as artefacts
       # and triaged in the report. A scanner *crash* is recorded as unavailable,
       # never as "clean" -- the status file makes the difference explicit.
-      - name: Python dependency audit (pip-audit)
-        run: |
-          set -uo pipefail
-          # python3 -m venv is not reliable on the runner image, so the audit runs
-          # through uvx or pipx (both preinstalled). Bounded by timeout so a
-          # resolver that hangs cannot eat the job.
-          if command -v uvx >/dev/null 2>&1; then
-            AUDIT_CMD="uvx --quiet pip-audit"
-          elif command -v pipx >/dev/null 2>&1; then
-            AUDIT_CMD="pipx run pip-audit"
-          else
-            AUDIT_CMD=""
-          fi
-
-          mode=resolved
-          if [ -n "$AUDIT_CMD" ]; then
-            # shellcheck disable=SC2086
-            timeout 150 $AUDIT_CMD --requirement backend/requirements.txt \
-                --format json --output "$OUT_DIR/python-audit.json" || true
-            if [ ! -s "$OUT_DIR/python-audit.json" ]; then
-              mode=no-deps
-              # shellcheck disable=SC2086
-              timeout 120 $AUDIT_CMD --requirement backend/requirements.txt --no-deps \
-                  --format json --output "$OUT_DIR/python-audit.json" || true
-            fi
-            # shellcheck disable=SC2086
-            timeout 120 $AUDIT_CMD --requirement backend/requirements.txt --no-deps \
-                --format columns > "$OUT_DIR/python-audit-report.txt" 2>&1 || true
-          else
-            mode=unavailable
-            echo "no uvx and no pipx on this runner" > "$OUT_DIR/python-audit-report.txt"
-          fi
-
-          if [ -s "$OUT_DIR/python-audit.json" ]; then
-            python3 -c "import json; d=json.load(open('$OUT_DIR/python-audit.json')); print('packages', len(d), 'vulnerabilities', sum(len(x.get('vulns') or []) for x in d))" \
-              > "$OUT_DIR/python-audit-status.txt" || true
-            echo "mode=${mode}" >> "$OUT_DIR/python-audit-status.txt"
-          else
-            # Recorded as NOT VERIFIED rather than passed off as clean: the scanner
-            # could not run here, so nothing is known about Python dependency risks.
-            echo "mode=${mode} unavailable (scanner produced no report)" > "$OUT_DIR/python-audit-status.txt"
-            echo "::warning title=python-audit-not-verified::pip-audit produced no report (mode ${mode}); the Python dependency scan is NOT VERIFIED"
-          fi
-          cat "$OUT_DIR/python-audit-status.txt"
-          head -30 "$OUT_DIR/python-audit-report.txt" || true
+      # The Python dependency audit runs in its own job (python-audit) with a
+      # pinned scanner and verified artefacts; see scripts/ci/python_audit.py.
 
       - name: Node dependency audit (npm audit)
         run: |
@@ -589,15 +546,12 @@ jobs:
           python3 -c "import json; d=json.load(open('$OUT_DIR/pocketscore-sbom.cdx.json')); assert d.get('bomFormat')=='CycloneDX', d.get('bomFormat'); n=len(d.get('components') or []); assert n>0, 'SBOM has no components'; print('SBOM ok: CycloneDX with', n, 'components')"
           missing=0
           for f in npm-audit.json npm-production-audit.json docker-scan.json \
-                   npm-audit-status.txt docker-scan-status.txt python-audit-status.txt; do
+                   npm-audit-status.txt docker-scan-status.txt; do
             if [ ! -s "$OUT_DIR/$f" ]; then
               echo "::warning title=missing-artefact::$f is missing or empty"
               missing=$((missing + 1))
             fi
           done
-          if [ ! -s "$OUT_DIR/python-audit.json" ]; then
-            echo "::warning title=python-audit-not-verified::python-audit.json is absent; the Python dependency scan is NOT VERIFIED for this run"
-          fi
           echo "--- scanner status files ---"
           for f in "$OUT_DIR"/*-status.txt; do
             [ -f "$f" ] || continue
@@ -649,3 +603,77 @@ jobs:
             echo "=== $c ==="
             docker logs "$c" 2>&1 | tail -100 || true
           done
+
+  # ---------------------------------------------------------------- supply chain
+  # Separate job on purpose: the audit needs no Docker, so it can run in parallel
+  # with the image verification and a scanner hiccup cannot mask a runtime failure.
+  python-audit:
+    name: Python dependency audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      OUT_DIR: artifacts/python-security-audit
+      AUDIT_DIR: .audit
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.2.2
+
+      - name: Prepare the audit toolchain
+        run: |
+          set -euo pipefail
+          # uv ships with the runner image and resolves with metadata only, so no
+          # pip subprocess is involved (that is what made earlier attempts produce
+          # no report at all).
+          if ! command -v uv >/dev/null 2>&1; then
+            echo "::error title=uv-missing::uv is required to compile the dependency locks"
+            exit 1
+          fi
+          uv --version
+          export UV_CACHE_DIR="$PWD/$AUDIT_DIR/uv-cache"
+          uv venv --python 3.11 "$AUDIT_DIR/venv"
+          uv pip install --python "$AUDIT_DIR/venv/bin/python" "pip-audit==2.9.0"
+          "$AUDIT_DIR/venv/bin/pip-audit" --version
+
+      - name: Compile locks and audit every dependency set
+        run: |
+          set -euo pipefail
+          python3 scripts/ci/python_audit.py \
+            --compile --repo-root . \
+            --work-dir "$AUDIT_DIR/ci" \
+            --out "$OUT_DIR" \
+            --audit-cmd "$AUDIT_DIR/venv/bin/pip-audit" \
+            --runtime-lock "$AUDIT_DIR/ci/prod.lock" \
+            --uv uv \
+            --enrich
+
+      - name: Verify the reports exist, are non-empty and parse
+        run: |
+          set -euo pipefail
+          for f in metadata.json python-audit-summary.json python-audit-summary.txt \
+                   python-audit-production.json python-audit-model.json \
+                   python-audit-development.json python-audit-combined.json \
+                   dependency-inventory.json; do
+            test -s "$OUT_DIR/$f" || { echo "::error title=missing-report::$f is missing or empty"; exit 1; }
+          done
+          python3 -c "import glob, json; [json.load(open(p, encoding='utf-8')) for p in glob.glob('$OUT_DIR/*.json')]; print('all JSON reports parse')"
+          grep -q "^scan_status: " "$OUT_DIR/python-audit-summary.txt" \
+            || { echo "::error title=missing-status::summary has no scan_status line"; exit 1; }
+          cat "$OUT_DIR/python-audit-summary.txt"
+
+      - name: Upload audit artefacts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: python-security-audit-${{ github.run_id }}
+          path: ${{ env.OUT_DIR }}
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Write job summary
+        if: always()
+        run: |
+          {
+            echo "## Python dependency audit"
+            echo '```'
+            cat "$OUT_DIR/python-audit-summary.txt" 2>/dev/null || echo "no summary produced"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
