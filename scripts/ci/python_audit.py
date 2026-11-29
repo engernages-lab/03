@@ -37,6 +37,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
+#: Interpreter the locks are resolved for (the deployment target since R.2).
+DEFAULT_PYTHON_VERSION = "3.12"
+
 SCAN_COMPLETED = "COMPLETED"
 SCAN_NOT_VERIFIED = "NOT_VERIFIED"
 
@@ -333,9 +336,11 @@ SCOPE_LABELS = {
 
 
 def _compile(uv: str, requirements: Path, out: Path, env: Dict[str, str],
+             python_version: str = DEFAULT_PYTHON_VERSION,
              no_deps: bool = False) -> None:
     """Resolve a requirements file into a fully pinned lock with uv."""
-    command = [uv, "pip", "compile", str(requirements), "--python-version", "3.11",
+    command = [uv, "pip", "compile", str(requirements),
+               "--python-version", python_version,
                "--python-platform", "linux", "--no-header", "-o", str(out)]
     if no_deps:
         command.append("--no-deps")
@@ -351,8 +356,8 @@ def _pins(path: Path) -> List[str]:
             if "==" in line and not line.strip().startswith("#")]
 
 
-def compile_locks(repo_root: Path, uv: str, work_dir: Path,
-                  env: Dict[str, str]) -> List[Tuple[str, Path]]:
+def compile_locks(repo_root: Path, uv: str, work_dir: Path, env: Dict[str, str],
+                  python_version: str = DEFAULT_PYTHON_VERSION) -> List[Tuple[str, Path]]:
     """Build the four locks the audit needs, matching how the image installs.
 
     The image installs requirements.txt, then basic-pitch with --no-deps, whose
@@ -361,9 +366,10 @@ def compile_locks(repo_root: Path, uv: str, work_dir: Path,
     """
     work_dir.mkdir(parents=True, exist_ok=True)
     backend = repo_root / "backend"
-    _compile(uv, backend / "requirements.txt", work_dir / "prod.lock", env)
-    _compile(uv, backend / "requirements-model.txt", work_dir / "model-only.lock", env, no_deps=True)
-    _compile(uv, backend / "requirements-dev.txt", work_dir / "dev.lock", env)
+    _compile(uv, backend / "requirements.txt", work_dir / "prod.lock", env, python_version)
+    _compile(uv, backend / "requirements-model.txt", work_dir / "model-only.lock", env,
+             python_version, no_deps=True)
+    _compile(uv, backend / "requirements-dev.txt", work_dir / "dev.lock", env, python_version)
 
     model_pins = sorted({*_pins(work_dir / "prod.lock"), *_pins(work_dir / "model-only.lock")})
     combined_pins = sorted({*model_pins, *_pins(work_dir / "dev.lock")})
@@ -421,6 +427,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--repo-root", type=Path, default=Path("."))
     parser.add_argument("--work-dir", type=Path, default=Path(".audit"))
     parser.add_argument("--uv", default="uv", help="uv executable used for lock compilation")
+    parser.add_argument("--python-version", default=DEFAULT_PYTHON_VERSION,
+                        help="interpreter the locks are resolved for")
     parser.add_argument("--label", action="append", default=[], metavar="NAME=TEXT")
     parser.add_argument("--out", type=Path, required=True, help="artefact directory")
     parser.add_argument("--runtime-lock", type=Path,
@@ -444,7 +452,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     pairs = [tuple(item) for item in args.lock]
     if args.compile:
         compiled = compile_locks(args.repo_root.resolve(), args.uv,
-                                 args.work_dir.resolve(), env)
+                                 args.work_dir.resolve(), env, args.python_version)
         pairs = [*compiled, *pairs]
     if not pairs:
         print("::error title=python-audit::no scope to audit (pass --compile or --lock)",
@@ -491,7 +499,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         "generated_at": summary["generated_at"],
         # The locks are resolved for the image interpreter; the driver that runs this
         # script is irrelevant to what was audited, so both are recorded separately.
-        "python_target": "3.11 (uv pip compile --python-version 3.11 --python-platform linux)",
+        "python_target": f"{args.python_version} (uv pip compile --python-version "
+                           f"{args.python_version} --python-platform linux)",
         "python_driver": platform.python_version(),
         "platform": platform.platform(),
         "audit_tool": args.audit_cmd,

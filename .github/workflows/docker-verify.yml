@@ -178,12 +178,11 @@ jobs:
             -e POCKETSCORE_ACCESS_GATE_MODE=off \
             -e POCKETSCORE_MODEL_PRELOAD=false \
             -e POCKETSCORE_REPO_ROOT=/repo \
-            --entrypoint python \
-            "$IMAGE" -m pytest -q -p no:cacheprovider --basetemp=/app/tmp/pytest \
-              /tests/test_database_backup.py \
-              /tests/test_storage_audit.py \
-              /tests/test_project_backup.py \
-              /tests/test_project_restore_e2e.py
+            --entrypoint sh \
+            "$IMAGE" -c '
+            python -m pip install --user --quiet --no-cache-dir pytest==9.2.0 pytest-asyncio==1.5.0 &&
+            exec python -m pytest -q -p no:cacheprovider --basetemp=/app/tmp/pytest /tests/test_database_backup.py /tests/test_storage_audit.py /tests/test_project_backup.py /tests/test_project_restore_e2e.py
+          '
 
       - name: Security tests inside the image (paths, rate limit, CORS, headers)
         run: |
@@ -200,15 +199,11 @@ jobs:
             -e POCKETSCORE_ACCESS_GATE_MODE=off \
             -e POCKETSCORE_MODEL_PRELOAD=false \
             -e POCKETSCORE_REPO_ROOT=/repo \
-            --entrypoint python \
-            "$IMAGE" -m pytest -q -p no:cacheprovider --basetemp=/app/tmp/pytest \
-              /tests/test_storage_path_safety.py \
-              /tests/test_upload_filename_safety.py \
-              /tests/test_storage_api_security.py \
-              /tests/test_rate_limit.py \
-              /tests/test_cors_security.py \
-              /tests/test_security_headers.py \
-              /tests/test_runtime_config.py
+            --entrypoint sh \
+            "$IMAGE" -c '
+            python -m pip install --user --quiet --no-cache-dir pytest==9.2.0 pytest-asyncio==1.5.0 &&
+            exec python -m pytest -q -p no:cacheprovider --basetemp=/app/tmp/pytest /tests/test_storage_path_safety.py /tests/test_upload_filename_safety.py /tests/test_storage_api_security.py /tests/test_rate_limit.py /tests/test_cors_security.py /tests/test_security_headers.py /tests/test_runtime_config.py
+          '
 
       # --------------------------------------------------------------- run: PORT
       - name: Create test volume
@@ -649,6 +644,7 @@ jobs:
             --audit-cmd "$AUDIT_DIR/venv/bin/pip-audit" \
             --runtime-lock "$AUDIT_DIR/ci/prod.lock" \
             --uv uv \
+            --python-version 3.12 \
             --enrich
 
       - name: Verify the reports exist, are non-empty and parse
