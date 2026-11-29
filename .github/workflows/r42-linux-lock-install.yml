@@ -314,6 +314,7 @@ jobs:
           set -uo pipefail
           DIR="$GITHUB_WORKSPACE/$EVIDENCE"
           LOG="$DIR/hash-negative-test.log"
+          PIPLOG="$DIR/hash-negative-pip.log"
           if [ ! -x .venv-audit/bin/python ]; then
             echo "fail:not_executed" > "$DIR/hash-negative-test.status"
             echo "audit venv missing" > "$LOG"
@@ -321,35 +322,83 @@ jobs:
           fi
           rc=0
           {
-            echo "== tamper exactly one hash in a copy =="
+            echo "== replace every hash of the first package in a copy =="
             .venv-audit/bin/python scripts/ci/r42_hash_tamper.py \
-              backend/requirements.lock "$DIR/tampered-requirements.lock"
+              backend/requirements.lock "$DIR/tampered-requirements.lock" \
+              --json-out "$DIR/tamper.json"
+            PKG=$(.venv-audit/bin/python -c \
+              "import json;print(json.load(open('$DIR/tamper.json'))['package'])")
+            echo "tampered package: $PKG"
             echo "== original lock must stay untouched =="
             sha256sum backend/requirements.lock
             echo "== installing the tampered copy must fail =="
             uv venv --python "$TARGET_PYTHON" --seed .venv-negative
             set +e
             .venv-negative/bin/python -m pip install --require-hashes --no-cache-dir \
-              -r "$DIR/tampered-requirements.lock"
+              -r "$DIR/tampered-requirements.lock" > "$PIPLOG" 2>&1
             NEG_RC=$?
             set -e
             echo "negative_install_exit=$NEG_RC"
+            echo "== pip output =="
+            tail -20 "$PIPLOG"
+            echo "== classify the failure =="
             if [ "$NEG_RC" -eq 0 ]; then
               echo "PROBLEM: pip accepted a tampered hash"
               exit 6
             fi
+            if grep -qiE "could not find a version|no matching distribution|temporary failure in name resolution|connection (reset|refused)|network is unreachable" "$PIPLOG"; then
+              echo "PROBLEM: the failure looks like a network/resolution error, not a hash rejection"
+              exit 7
+            fi
+            if ! grep -qi "hash" "$PIPLOG"; then
+              echo "PROBLEM: the failure does not mention hashes"
+              exit 8
+            fi
+            if ! grep -qi "$PKG" "$PIPLOG"; then
+              echo "PROBLEM: the failure does not name the tampered package"
+              exit 9
+            fi
+            echo "hash rejection confirmed for $PKG"
           } > "$LOG" 2>&1 || rc=$?
           sha256sum backend/requirements.lock >> "$LOG"
-          tail -25 "$LOG"
+          tail -30 "$LOG"
           if [ "$rc" -eq 0 ] \
-             && grep -q "negative_install_exit=" "$LOG" \
-             && ! grep -qE "negative_install_exit=0$" "$LOG" \
-             && grep -qiE "hash|THESE PACKAGES DO NOT MATCH" "$LOG"; then
+             && grep -q "hash rejection confirmed" "$LOG" \
+             && ! grep -qE "negative_install_exit=0$" "$LOG"; then
             echo "pass" > "$DIR/hash-negative-test.status"
           else
             echo "fail:exit_$rc" > "$DIR/hash-negative-test.status"
-            echo "::error title=hash-negative-test::pip did not reject the tampered hash"
+            echo "::error title=hash-negative-test::pip did not reject the tampered hash (exit $rc)"
             rc=1
+          fi
+          exit "$rc"
+
+      - name: Install the transcription model package (same as the image)
+        if: always()
+        run: |
+          set -uo pipefail
+          DIR="$GITHUB_WORKSPACE/$EVIDENCE"
+          LOG="$DIR/model-package.log"
+          # Neither lock contains basic-pitch: the model is installed separately
+          # with --no-deps so the heavy TensorFlow extra stays out of the project,
+          # exactly as backend/Dockerfile does it. It carries no hashes for that
+          # reason, so it is installed after the hash-verified lock and is not part
+          # of the hashed-install claim.
+          rc=0
+          {
+            echo "== production environment =="
+            .venv-production/bin/python -m pip install --no-deps --no-cache-dir \
+              -r backend/requirements-model.txt
+            echo "== development environment =="
+            .venv-development/bin/python -m pip install --no-deps --no-cache-dir \
+              -r backend/requirements-model.txt
+            echo "== verify =="
+            .venv-production/bin/python -c "import basic_pitch, onnxruntime; print('production basic_pitch', basic_pitch.__version__, 'onnxruntime', onnxruntime.__version__)"
+            .venv-development/bin/python -c "import basic_pitch; print('development basic_pitch', basic_pitch.__version__)"
+          } > "$LOG" 2>&1 || rc=$?
+          tail -12 "$LOG"
+          if [ "$rc" -ne 0 ]; then
+            echo "::error title=model-package::basic-pitch could not be installed (exit $rc)"
           fi
           exit "$rc"
 
