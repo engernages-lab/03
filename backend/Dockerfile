@@ -26,7 +26,13 @@ ENV VITE_BASE_PATH=${VITE_BASE_PATH}
 RUN npm run build && test -f dist/index.html
 
 # ---- stage 2: runtime -------------------------------------------------------
-FROM python:3.11-slim@sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f4439f677a4a8a34
+# Python 3.12 (R.4.1). Both tags below currently resolve to the same Debian
+# release (trixie), so this migration changes the interpreter and nothing else:
+#   python:3.11-slim@sha256:7032841967... == 3.11-slim-trixie  (PYTHON_VERSION=3.11.18)
+#   python:3.12-slim@sha256:5b5fe805d3... == 3.12-slim-trixie  (PYTHON_VERSION=3.12.16)
+# Deliberately NOT 3.12-slim-bookworm: that would drop the base OS back to
+# Debian 12, which is a separate change nobody asked for.
+FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -49,7 +55,7 @@ RUN apt-get update \
 COPY backend/requirements.txt ./requirements.txt
 COPY backend/requirements-model.txt ./requirements-model.txt
 # The model package is installed WITHOUT its declared deps: on Linux + Python
-# 3.11 basic-pitch asks for tensorflow (~600 MB) although this project runs the
+# 3.12 basic-pitch asks for tensorflow (~600 MB) although this project runs the
 # bundled nmp.onnx through onnxruntime. Its non-TF closure is in requirements.txt.
 RUN pip install --upgrade pip \
     && pip install -r requirements.txt \
