@@ -1,22 +1,22 @@
-# R.4.1-B - temporary verification workflow (Python 3.12 Docker runtime).
+# R.4.1-B.1 - Docker Python 3.12 verification repair workflow.
 #
-# PURPOSE: produce real container evidence on a GitHub-hosted Linux runner for
-# the base-image migration in backend/Dockerfile. The development machine has no
-# container runtime, so R.4.1 could not be executed locally.
+# WHY THIS FILE CHANGED (see R.4.1-B.1 report):
+#   * the previous run (46265699974) failed with "No module named 'app'" for all
+#     20 import probes, SQLite and both volume containers. Root cause was the
+#     probe invocation, not the image: `python /work/probe.py` puts the SCRIPT's
+#     directory on sys.path, so /app was never searched. Probes now run with
+#     `python -c` from WORKDIR /app, which is exactly what the image's own
+#     `python -m uvicorn` entrypoint does.
+#   * `docker history | head -12` raised SIGPIPE(141) under pipefail and the
+#     status file was never written; `sed -n` reads the whole stream instead.
+#   * evidence steps no longer use continue-on-error, so a failure is visible as
+#     a red step AND recorded as `fail:<reason>` in its status file.
 #
-# SCOPE: verification only.
-#   * builds the image on the runner, never pushes it to a registry
-#   * never touches Railway, staging, production data or secrets
-#   * does not change the official CI Python version (that is R.4.5)
-#
-# Every evidence step runs even when an earlier one fails, writes its own status
-# file, and the final step fails the job if any check failed - so a single
-# failure never hides the rest of the evidence.
-#
-# This file is temporary: it closes the R.4.1 evidence gap and is meant to be
-# deleted (or folded into docker-verify.yml) once the migration is accepted.
+# SCOPE: verification only. Builds the image on the runner, never pushes it to a
+# registry, never touches Railway/staging/production data or secrets, and does
+# not change the official CI Python version (that is R.4.5).
 
-name: R4.1-B python 3.12 docker verification
+name: R4.1-B.1 python 3.12 docker verification
 
 on:
   workflow_dispatch:
@@ -28,12 +28,13 @@ permissions:
   contents: read
 
 concurrency:
-  group: r41-docker-python312-${{ github.ref }}
+  group: r41b1-docker-python312-${{ github.ref }}
   cancel-in-progress: false
 
 env:
-  IMAGE: pocketscore-r41:test
+  IMAGE: pocketscore-r41b1:test
   TRIVY_IMAGE: aquasec/trivy@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb
+  EVIDENCE: r41b1-evidence
 
 jobs:
   verify:
@@ -47,27 +48,26 @@ jobs:
       - name: Prepare evidence directory
         run: |
           set -euo pipefail
-          mkdir -p "$GITHUB_WORKSPACE/r41-evidence"
+          mkdir -p "$GITHUB_WORKSPACE/$EVIDENCE"
           echo "started_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_ENV"
-          echo "started_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$GITHUB_WORKSPACE/r41-evidence/r41-started-at.txt"
+          date -u +%Y-%m-%dT%H:%M:%SZ > "$GITHUB_WORKSPACE/$EVIDENCE/started-at.txt"
 
       - name: Environment fingerprint
         run: |
           set -euo pipefail
-          LOG="$GITHUB_WORKSPACE/r41-evidence/r41-environment.log"
+          DIR="$GITHUB_WORKSPACE/$EVIDENCE"
+          LOG="$DIR/python-environment.log"
           {
             echo "== runner =="
             uname -a
-            echo "runner_os=${{ runner.os }}"
-            echo "runner_arch=${{ runner.arch }}"
-            echo "image_os=${ImageOS:-unknown}"
-            echo "image_version=${ImageVersion:-unknown}"
+            echo "runner_os=${{ runner.os }} arch=${{ runner.arch }}"
+            echo "image_os=${ImageOS:-unknown} image_version=${ImageVersion:-unknown}"
             echo "== docker =="
-            docker version || true
+            docker version
             echo "== buildx =="
-            docker buildx version || true
-            echo "== host python (not the container) =="
-            python3 --version || true
+            docker buildx version
+            echo "== host python (NOT the container) =="
+            python3 --version
             echo "== git =="
             git rev-parse HEAD
             git log -1 --pretty='%H %s'
@@ -76,91 +76,102 @@ jobs:
             free -h
             df -h /
           } 2>&1 | tee "$LOG"
-          echo "pass" > "$GITHUB_WORKSPACE/r41-evidence/environment.status"
+          echo "pass" > "$DIR/environment.status"
 
       - name: Build the image
         id: build
-        continue-on-error: true
         run: |
-          set -euo pipefail
-          LOG="$GITHUB_WORKSPACE/r41-evidence/r41-docker-build.log"
+          set -uo pipefail
+          DIR="$GITHUB_WORKSPACE/$EVIDENCE"
+          LOG="$DIR/docker-build.log"
           START=$(date +%s)
-          set +e
-          docker build -f backend/Dockerfile -t "$IMAGE" . 2>&1 | tee "$LOG"
-          RC=${PIPESTATUS[0]}
-          set -e
+          rc=0
+          docker build -f backend/Dockerfile -t "$IMAGE" . 2>&1 | tee "$LOG" || rc=${PIPESTATUS[0]}
           SECONDS_USED=$(( $(date +%s) - START ))
-          {
-            echo "build_exit=$RC"
-            echo "build_seconds=$SECONDS_USED"
-          } | tee -a "$LOG"
-          echo "build_exit=$RC" >> "$GITHUB_ENV"
+          echo "build_exit=$rc build_seconds=$SECONDS_USED" | tee -a "$LOG"
+          echo "build_exit=$rc" >> "$GITHUB_ENV"
           echo "build_seconds=$SECONDS_USED" >> "$GITHUB_ENV"
-          if [ "$RC" -eq 0 ]; then
-            echo "pass" > "$GITHUB_WORKSPACE/r41-evidence/build.status"
+          if [ "$rc" -eq 0 ]; then
+            echo "pass" > "$DIR/build.status"
           else
-            echo "fail" > "$GITHUB_WORKSPACE/r41-evidence/build.status"
-            exit 1
+            echo "fail:exit_$rc" > "$DIR/build.status"
+            echo "::error title=build::docker build failed with exit $rc (see docker-build.log)"
           fi
+          exit "$rc"
 
       - name: Image metadata
         if: always() && steps.build.outcome == 'success'
-        continue-on-error: true
         run: |
-          set -euo pipefail
-          LOG="$GITHUB_WORKSPACE/r41-evidence/r41-image-metadata.log"
+          set -uo pipefail
+          DIR="$GITHUB_WORKSPACE/$EVIDENCE"
+          LOG="$DIR/docker-image-metadata.log"
+          rc=0
           {
-            echo "== inspect =="
+            echo "== image identity =="
             echo "id=$(docker image inspect "$IMAGE" --format '{{.Id}}')"
             echo "created=$(docker image inspect "$IMAGE" --format '{{.Created}}')"
             echo "size_bytes=$(docker image inspect "$IMAGE" --format '{{.Size}}')"
             echo "architecture=$(docker image inspect "$IMAGE" --format '{{.Architecture}}')"
-            echo "os=$(docker image inspect "$IMAGE" --format '{{.Os}}')"
             echo "config_user=$(docker image inspect "$IMAGE" --format '{{.Config.User}}')"
-            echo "entrypoint=$(docker image inspect "$IMAGE" --format '{{json .Config.Entrypoint}}')"
-            echo "cmd=$(docker image inspect "$IMAGE" --format '{{json .Config.Cmd}}')"
-            echo "== repo digests (expected: empty for a local build) =="
-            docker image inspect "$IMAGE" --format '{{json .RepoDigests}}' || true
-            echo "== history, top 12 =="
-            docker history --no-trunc "$IMAGE" | head -12
+            echo "env_pythonpath=$(docker run --rm --entrypoint sh "$IMAGE" -c 'printf %s \"${PYTHONPATH:-<unset>}\"')"
+            echo "== layer history, first 12 =="
+            docker history --no-trunc "$IMAGE" | sed -n '1,12p'
+            echo "== filesystem layout inside the image =="
+            docker run --rm --entrypoint sh "$IMAGE" -c 'pwd; ls -la /app; ls -la /app/app | sed -n "1,20p"; test -f /app/app/__init__.py && echo "app/__init__.py present"; test -f /app/app/main.py && echo "app/main.py present"'
             echo "== python inside the image =="
             docker run --rm "$IMAGE" python --version
-          } 2>&1 | tee "$LOG"
-          echo "pass" > "$GITHUB_WORKSPACE/r41-evidence/image-metadata.status"
+          } >> "$LOG" 2>&1 || rc=$?
+          tail -40 "$LOG"
+          if [ "$rc" -eq 0 ]; then
+            echo "pass" > "$DIR/image-metadata.status"
+          else
+            echo "fail:exit_$rc" > "$DIR/image-metadata.status"
+            echo "::error title=image-metadata::capture failed with exit $rc"
+          fi
+          exit "$rc"
 
       - name: Container python version and identity
         if: always() && steps.build.outcome == 'success'
-        continue-on-error: true
         run: |
-          set -euo pipefail
-          DIR="$GITHUB_WORKSPACE/r41-evidence"
-          docker run --rm "$IMAGE" python --version 2>&1 | tee "$DIR/r41-python-version.txt"
-          docker run --rm --entrypoint python "$IMAGE" -c \
-            "import sys, platform; print(sys.executable); print(sys.version); print(platform.platform())" \
-            2>&1 | tee -a "$DIR/r41-python-version.txt"
-          docker run --rm "$IMAGE" id 2>&1 | tee "$DIR/r41-container-user.txt"
+          set -uo pipefail
+          DIR="$GITHUB_WORKSPACE/$EVIDENCE"
+          LOG="$DIR/container-identity.log"
+          rc=0
+          {
+            echo "== python =="
+            docker run --rm "$IMAGE" python --version
+            docker run --rm --entrypoint python "$IMAGE" -c 'import sys, os, platform; print("executable=" + sys.executable); print("version=" + sys.version.replace("\n", " ")); print("platform=" + platform.platform())'
+            echo "== identity =="
+            docker run --rm "$IMAGE" id
+          } > "$LOG" 2>&1 || rc=$?
+          tail -20 "$LOG"
 
-          if grep -q 'uid=10001' "$DIR/r41-container-user.txt" && grep -q 'gid=10001' "$DIR/r41-container-user.txt"; then
+          if grep -q 'uid=10001' "$LOG" && grep -q 'gid=10001' "$LOG" && ! grep -q 'uid=0(' "$LOG"; then
             echo "pass" > "$DIR/user.status"
           else
-            echo "fail" > "$DIR/user.status"
+            echo "fail:not_root_10001" > "$DIR/user.status"
+            echo "::error title=user::container is not running as uid/gid 10001"
+            rc=1
           fi
-          if grep -q 'Python 3\.12\.' "$DIR/r41-python-version.txt"; then
+          if grep -q 'Python 3\.12\.' "$LOG"; then
             echo "pass" > "$DIR/python-version.status"
           else
-            echo "fail" > "$DIR/python-version.status"
+            echo "fail:not_python_312" > "$DIR/python-version.status"
+            echo "::error title=python-version::container is not running Python 3.12"
+            rc=1
           fi
-          test -f "$DIR/user.status" && grep -q pass "$DIR/user.status"
-          test -f "$DIR/python-version.status" && grep -q pass "$DIR/python-version.status"
+          exit "$rc"
 
       - name: Application imports inside the container
         if: always() && steps.build.outcome == 'success'
-        continue-on-error: true
         run: |
-          set -euo pipefail
-          LOG="$GITHUB_WORKSPACE/r41-evidence/r41-app-import.log"
+          set -uo pipefail
+          DIR="$GITHUB_WORKSPACE/$EVIDENCE"
+          LOG="$DIR/application-imports.log"
           cat > "$RUNNER_TEMP/app_import.py" <<'PY'
           import importlib
+          import json
+          import os
           import sys
 
           MODULES = [
@@ -186,39 +197,54 @@ jobs:
               ("app.services.notation.jianpu", "jianpu notation"),
           ]
 
+          print("cwd=" + os.getcwd())
+          print("executable=" + sys.executable)
+          print("pythonpath_env=" + repr(os.environ.get("PYTHONPATH")))
+          print("sys.path=" + json.dumps(sys.path))
+          print("")
+
           failures = []
           for name, purpose in MODULES:
               try:
-                  importlib.import_module(name)
-                  print(f"OK    {name:<48} {purpose}")
+                  module = importlib.import_module(name)
+                  origin = getattr(module, "__file__", "<namespace>")
+                  print(f"OK    {name:<46} {purpose:<32} {origin}")
               except Exception as exc:  # noqa: BLE001
                   failures.append(name)
-                  print(f"FAIL  {name:<48} {type(exc).__name__}: {exc}")
+                  print(f"FAIL  {name:<46} {type(exc).__name__}: {exc}")
+                  import traceback
 
-          print(f"\nimported {len(MODULES) - len(failures)}/{len(MODULES)} modules")
+                  traceback.print_exc()
+
+          print("")
+          print(f"imported {len(MODULES) - len(failures)}/{len(MODULES)} modules")
           sys.exit(1 if failures else 0)
           PY
-          set +e
+          rc=0
+          # `python -c` from WORKDIR /app is what `python -m uvicorn` does in the
+          # image CMD: '' (= /app) is sys.path[0]. Running the file as a script
+          # would put the script's own directory there instead - that was the
+          # R.4.1-B defect.
           docker run --rm --entrypoint python \
             -e POCKETSCORE_ENVIRONMENT=test \
-            -v "$RUNNER_TEMP/app_import.py:/work/app_import.py:ro" \
-            -w /app "$IMAGE" /work/app_import.py 2>&1 | tee "$LOG"
-          RC=${PIPESTATUS[0]}
-          set -e
-          echo "exit=$RC" >> "$LOG"
-          if [ "$RC" -eq 0 ]; then
-            echo "pass" > "$GITHUB_WORKSPACE/r41-evidence/app-import.status"
+            -w /app \
+            "$IMAGE" -c "$(cat "$RUNNER_TEMP/app_import.py")" > "$LOG" 2>&1 || rc=$?
+          cat "$LOG"
+          if [ "$rc" -eq 0 ] && grep -q 'imported 20/20 modules' "$LOG"; then
+            echo "pass" > "$DIR/app-import.status"
           else
-            echo "fail" > "$GITHUB_WORKSPACE/r41-evidence/app-import.status"
+            echo "fail:exit_$rc" > "$DIR/app-import.status"
+            echo "::error title=app-import::module import failed (exit $rc) - see application-imports.log"
+            rc=1
           fi
-          exit "$RC"
+          exit "$rc"
 
       - name: Audio and model dependencies
         if: always() && steps.build.outcome == 'success'
-        continue-on-error: true
         run: |
-          set -euo pipefail
-          LOG="$GITHUB_WORKSPACE/r41-evidence/r41-audio-dependencies.log"
+          set -uo pipefail
+          DIR="$GITHUB_WORKSPACE/$EVIDENCE"
+          LOG="$DIR/audio-dependencies.log"
           cat > "$RUNNER_TEMP/audio_deps.py" <<'PY'
           import importlib
           import os
@@ -250,7 +276,6 @@ jobs:
                   failed += 1
                   print(f"FAIL  {name:<14} {type(exc).__name__}: {exc}")
 
-          # the ONNX graph must ship inside the wheel, not be downloaded at runtime
           try:
               from basic_pitch import ICASSP_2022_MODEL_PATH
 
@@ -259,7 +284,6 @@ jobs:
               failed += 1
               print(f"FAIL  weights       {type(exc).__name__}: {exc}")
 
-          # TensorFlow must not be present: basic-pitch is installed with --no-deps
           try:
               import tensorflow  # noqa: F401
               print("FAIL  tensorflow leaked into the image")
@@ -269,30 +293,39 @@ jobs:
 
           sys.exit(1 if failed else 0)
           PY
-          set +e
-          docker run --rm --entrypoint python \
-            -v "$RUNNER_TEMP/audio_deps.py:/work/audio_deps.py:ro" \
-            -w /app "$IMAGE" /work/audio_deps.py 2>&1 | tee "$LOG"
-          RC=${PIPESTATUS[0]}
-          set -e
-          echo "exit=$RC" >> "$LOG"
-          if [ "$RC" -eq 0 ]; then
-            echo "pass" > "$GITHUB_WORKSPACE/r41-evidence/audio-deps.status"
+          rc=0
+          docker run --rm --entrypoint python -w /app \
+            "$IMAGE" -c "$(cat "$RUNNER_TEMP/audio_deps.py")" > "$LOG" 2>&1 || rc=$?
+          cat "$LOG"
+          if [ "$rc" -eq 0 ]; then
+            echo "pass" > "$DIR/audio-deps.status"
           else
-            echo "fail" > "$GITHUB_WORKSPACE/r41-evidence/audio-deps.status"
+            echo "fail:exit_$rc" > "$DIR/audio-deps.status"
+            echo "::error title=audio-deps::dependency import failed (exit $rc)"
           fi
-          exit "$RC"
+          exit "$rc"
 
       - name: Basic Pitch inference on the synthetic fixture
         if: always() && steps.build.outcome == 'success'
-        continue-on-error: true
         run: |
-          set -euo pipefail
-          LOG="$GITHUB_WORKSPACE/r41-evidence/r41-basic-pitch-inference.log"
+          set -uo pipefail
+          DIR="$GITHUB_WORKSPACE/$EVIDENCE"
+          LOG="$DIR/basic-pitch-inference.log"
           cat > "$RUNNER_TEMP/infer.py" <<'PY'
           import json
+          import os
           import sys
           import time
+          import wave
+
+          with wave.open("/fixtures/melody.wav", "rb") as handle:
+              fixture = {
+                  "path": "/fixtures/melody.wav",
+                  "channels": handle.getnchannels(),
+                  "framerate": handle.getframerate(),
+                  "frames": handle.getnframes(),
+                  "seconds": round(handle.getnframes() / float(handle.getframerate()), 3),
+              }
 
           start_load = time.perf_counter()
           from basic_pitch import ICASSP_2022_MODEL_PATH
@@ -301,7 +334,7 @@ jobs:
           load_seconds = time.perf_counter() - start_load
 
           start_predict = time.perf_counter()
-          model_output, midi_data, note_events = predict("/fixtures/melody.wav", ICASSP_2022_MODEL_PATH)
+          model_output, midi_data, note_events = predict(fixture["path"], ICASSP_2022_MODEL_PATH)
           predict_seconds = time.perf_counter() - start_predict
 
           notes = [
@@ -315,8 +348,9 @@ jobs:
           ]
 
           print(json.dumps({
-              "fixture": "/fixtures/melody.wav",
+              "fixture": fixture,
               "model_path": str(ICASSP_2022_MODEL_PATH),
+              "model_bytes": os.path.getsize(ICASSP_2022_MODEL_PATH),
               "import_seconds": round(load_seconds, 3),
               "predict_seconds": round(predict_seconds, 3),
               "note_count": len(notes),
@@ -339,29 +373,28 @@ jobs:
               sys.exit(1)
           print(f"inference OK: {len(notes)} notes")
           PY
-          set +e
-          docker run --rm --entrypoint python \
+          rc=0
+          docker run --rm --entrypoint python -w /app \
             -e HOME=/app/tmp \
             -e NUMBA_CACHE_DIR=/app/tmp/numba \
+            -e MPLCONFIGDIR=/app/tmp/mpl \
             -v "$PWD/tests/fixtures:/fixtures:ro" \
-            -v "$RUNNER_TEMP/infer.py:/work/infer.py:ro" \
-            -w /app "$IMAGE" /work/infer.py 2>&1 | tee "$LOG"
-          RC=${PIPESTATUS[0]}
-          set -e
-          echo "exit=$RC" >> "$LOG"
-          if [ "$RC" -eq 0 ]; then
-            echo "pass" > "$GITHUB_WORKSPACE/r41-evidence/inference.status"
+            "$IMAGE" -c "$(cat "$RUNNER_TEMP/infer.py")" > "$LOG" 2>&1 || rc=$?
+          cat "$LOG"
+          if [ "$rc" -eq 0 ] && grep -q 'inference OK' "$LOG"; then
+            echo "pass" > "$DIR/inference.status"
           else
-            echo "fail" > "$GITHUB_WORKSPACE/r41-evidence/inference.status"
+            echo "fail:exit_$rc" > "$DIR/inference.status"
+            echo "::error title=inference::Basic Pitch inference failed (exit $rc)"
           fi
-          exit "$RC"
+          exit "$rc"
 
       - name: SQLite, WAL and foreign keys
         if: always() && steps.build.outcome == 'success'
-        continue-on-error: true
         run: |
-          set -euo pipefail
-          LOG="$GITHUB_WORKSPACE/r41-evidence/r41-sqlite-wal.log"
+          set -uo pipefail
+          DIR="$GITHUB_WORKSPACE/$EVIDENCE"
+          LOG="$DIR/sqlite-wal.log"
           cat > "$RUNNER_TEMP/sqlite_probe.py" <<'PY'
           import json
           import os
@@ -371,7 +404,8 @@ jobs:
 
           from app.core.db import get_engine, init_db
 
-          report = {}
+          report = {"cwd": os.getcwd()}
+
           engine = get_engine()
           with engine.connect() as connection:
               report["journal_mode"] = connection.execute(text("PRAGMA journal_mode")).scalar()
@@ -381,14 +415,16 @@ jobs:
           init_db()
 
           with engine.begin() as connection:
-              connection.execute(text("CREATE TABLE IF NOT EXISTS r41_probe (id INTEGER PRIMARY KEY, note TEXT)"))
-              connection.execute(text("DELETE FROM r41_probe"))
-              connection.execute(text("INSERT INTO r41_probe (id, note) VALUES (1, 'wal-check')"))
-              report["row"] = connection.execute(text("SELECT note FROM r41_probe WHERE id = 1")).scalar()
+              connection.execute(text("CREATE TABLE IF NOT EXISTS r41b1_probe (id INTEGER PRIMARY KEY, note TEXT)"))
+              connection.execute(text("DELETE FROM r41b1_probe"))
+              connection.execute(text("INSERT INTO r41b1_probe (id, note) VALUES (1, 'wal-check')"))
+              report["row"] = connection.execute(text("SELECT note FROM r41b1_probe WHERE id = 1")).scalar()
               report["integrity_check"] = connection.execute(text("PRAGMA integrity_check")).scalar()
 
           path = str(engine.url.database)
           report["database_path"] = path
+          report["database_under_data"] = path.startswith("/data")
+          report["database_writable"] = os.access(os.path.dirname(path), os.W_OK)
           report["wal_file_present"] = os.path.exists(path + "-wal")
           report["shm_file_present"] = os.path.exists(path + "-shm")
 
@@ -397,7 +433,8 @@ jobs:
           engine2 = get_engine()
           with engine2.connect() as connection:
               report["journal_mode_after_reconnect"] = connection.execute(text("PRAGMA journal_mode")).scalar()
-              report["row_after_reconnect"] = connection.execute(text("SELECT note FROM r41_probe WHERE id = 1")).scalar()
+              report["row_after_reconnect"] = connection.execute(text("SELECT note FROM r41b1_probe WHERE id = 1")).scalar()
+          engine2.dispose()
 
           print(json.dumps(report, indent=2))
 
@@ -412,187 +449,214 @@ jobs:
               problems.append("row did not survive the round trip")
           if report["integrity_check"] != "ok":
               problems.append(f"integrity_check={report['integrity_check']}")
+          if not report["database_under_data"]:
+              problems.append("database is not under /data")
 
           if problems:
               print("PROBLEMS:", problems)
               sys.exit(1)
           print("sqlite/wal probe OK")
           PY
-          set +e
-          docker run --rm --entrypoint python \
+          rc=0
+          docker run --rm --entrypoint python -w /app \
             -e POCKETSCORE_ENVIRONMENT=test \
-            -e POCKETSCORE_DATABASE_URL="sqlite:////app/tmp/r41_probe.db" \
-            -v "$RUNNER_TEMP/sqlite_probe.py:/work/sqlite_probe.py:ro" \
-            -w /app "$IMAGE" /work/sqlite_probe.py 2>&1 | tee "$LOG"
-          RC=${PIPESTATUS[0]}
-          set -e
-          echo "exit=$RC" >> "$LOG"
-          if [ "$RC" -eq 0 ]; then
-            echo "pass" > "$GITHUB_WORKSPACE/r41-evidence/sqlite.status"
+            "$IMAGE" -c "$(cat "$RUNNER_TEMP/sqlite_probe.py")" > "$LOG" 2>&1 || rc=$?
+          cat "$LOG"
+          if [ "$rc" -eq 0 ] && grep -q 'sqlite/wal probe OK' "$LOG"; then
+            echo "pass" > "$DIR/sqlite.status"
           else
-            echo "fail" > "$GITHUB_WORKSPACE/r41-evidence/sqlite.status"
+            echo "fail:exit_$rc" > "$DIR/sqlite.status"
+            echo "::error title=sqlite::SQLite/WAL probe failed (exit $rc)"
           fi
-          exit "$RC"
+          exit "$rc"
 
       - name: Volume persistence across container replacement
         if: always() && steps.build.outcome == 'success'
-        continue-on-error: true
         run: |
-          set -euo pipefail
-          LOG="$GITHUB_WORKSPACE/r41-evidence/r41-volume-persistence.log"
-          VOLUME="r41-data-${{ github.run_id }}"
-          docker volume create "$VOLUME" | tee "$LOG"
+          set -uo pipefail
+          DIR="$GITHUB_WORKSPACE/$EVIDENCE"
+          LOG="$DIR/volume-persistence.log"
+          VOLUME="r41b1-data-${{ github.run_id }}"
+          # unique per run attempt; used to prove container B reads what A wrote
+          SENTINEL=$(printf 'r41b1-%s-%s' "$GITHUB_RUN_ID" "${GITHUB_RUN_ATTEMPT:-1}")
+
           cat > "$RUNNER_TEMP/volume_write.py" <<'PY'
-          import sys
+          import json
+          import os
 
           from sqlalchemy import text
 
           from app.core.db import get_engine, init_db
 
+          sentinel = os.environ["R41B1_SENTINEL"]
           init_db()
           engine = get_engine()
           with engine.begin() as connection:
-              connection.execute(text("CREATE TABLE IF NOT EXISTS r41_volume (id INTEGER PRIMARY KEY, payload TEXT)"))
-              connection.execute(text("DELETE FROM r41_volume"))
-              connection.execute(text("INSERT INTO r41_volume (id, payload) VALUES (1, 'survives-volume-swap')"))
-          print("container A wrote the row")
+              connection.execute(text("CREATE TABLE IF NOT EXISTS r41b1_volume (id INTEGER PRIMARY KEY, payload TEXT)"))
+              connection.execute(text("DELETE FROM r41b1_volume"))
+              connection.execute(text("INSERT INTO r41b1_volume (id, payload) VALUES (1, :sentinel)"), {"sentinel": sentinel})
+              stored = connection.execute(text("SELECT payload FROM r41b1_volume WHERE id = 1")).scalar()
+          engine.dispose()
+
+          print(json.dumps({
+              "container": "A",
+              "sentinel": sentinel,
+              "stored": stored,
+              "database_path": "/data/pocketscore.db",
+              "db_size": os.path.getsize("/data/pocketscore.db"),
+          }, indent=2))
+          if stored != sentinel:
+              raise SystemExit("container A could not read back its own write")
           PY
           cat > "$RUNNER_TEMP/volume_read.py" <<'PY'
-          import sys
+          import json
+          import os
 
           from sqlalchemy import text
 
           from app.core.db import get_engine
 
+          sentinel = os.environ["R41B1_SENTINEL"]
           engine = get_engine()
           with engine.connect() as connection:
-              payload = connection.execute(text("SELECT payload FROM r41_volume WHERE id = 1")).scalar()
-          print(f"container B read payload={payload!r}")
-          if payload != "survives-volume-swap":
-              print("FAIL: the row did not survive container replacement")
-              sys.exit(1)
-          print("volume persistence OK")
+              payload = connection.execute(text("SELECT payload FROM r41b1_volume WHERE id = 1")).scalar()
+          engine.dispose()
+
+          print(json.dumps({
+              "container": "B",
+              "expected": sentinel,
+              "read": payload,
+              "match": payload == sentinel,
+              "database_path": "/data/pocketscore.db",
+              "db_size": os.path.getsize("/data/pocketscore.db"),
+          }, indent=2))
+          if payload != sentinel:
+              raise SystemExit(f"container B read {payload!r}, expected {sentinel!r}")
           PY
-          set +e
-          echo "--- container A: write into the volume" | tee -a "$LOG"
-          docker run --rm --name r41-vol-a \
-            -e POCKETSCORE_ENVIRONMENT=test \
-            -v "$VOLUME:/data" \
-            -v "$RUNNER_TEMP/volume_write.py:/work/volume_write.py:ro" \
-            --entrypoint python -w /app "$IMAGE" /work/volume_write.py 2>&1 | tee -a "$LOG"
-          RC_A=${PIPESTATUS[0]}
-          echo "--- container A is gone, the volume stays" | tee -a "$LOG"
-          docker ps -a --filter "name=r41-vol-a" | tee -a "$LOG"
-          echo "--- container B: read from the same volume" | tee -a "$LOG"
-          docker run --rm --name r41-vol-b \
-            -e POCKETSCORE_ENVIRONMENT=test \
-            -v "$VOLUME:/data" \
-            -v "$RUNNER_TEMP/volume_read.py:/work/volume_read.py:ro" \
-            --entrypoint python -w /app "$IMAGE" /work/volume_read.py 2>&1 | tee -a "$LOG"
-          RC_B=${PIPESTATUS[0]}
-          set -e
-          echo "exit_a=$RC_A exit_b=$RC_B" | tee -a "$LOG"
-          docker volume rm "$VOLUME" >> "$LOG" 2>&1 || true
-          if [ "$RC_A" -eq 0 ] && [ "$RC_B" -eq 0 ]; then
-            echo "pass" > "$GITHUB_WORKSPACE/r41-evidence/volume.status"
+          write_script=$(cat "$RUNNER_TEMP/volume_write.py")
+          read_script=$(cat "$RUNNER_TEMP/volume_read.py")
+          rc=0
+          {
+            echo "== create volume =="
+            docker volume create "$VOLUME"
+            echo "== container A: write =="
+            A_ID=$(docker run -d --name r41b1-vol-a -e POCKETSCORE_ENVIRONMENT=test \
+              -e R41B1_SENTINEL="$SENTINEL" -v "$VOLUME:/data" \
+              --entrypoint python -w /app "$IMAGE" -c "$write_script")
+            echo "container_a_id=$A_ID"
+            docker wait "$A_ID"
+            echo "container_a_exit=$(docker inspect "$A_ID" --format '{{.State.ExitCode}}')"
+            docker logs "$A_ID"
+            echo "== delete container A, keep the volume =="
+            docker rm -f "$A_ID" >/dev/null
+            docker ps -a --filter name=r41b1-vol-a --format '{{.Names}}' | sed -n '1,5p'
+            docker volume inspect "$VOLUME" --format 'volume={{.Name}} mountpoint={{.Mountpoint}}'
+            echo "== container B: read the same volume =="
+            B_ID=$(docker run -d --name r41b1-vol-b -e POCKETSCORE_ENVIRONMENT=test \
+              -e R41B1_SENTINEL="$SENTINEL" -v "$VOLUME:/data" \
+              --entrypoint python -w /app "$IMAGE" -c "$read_script")
+            echo "container_b_id=$B_ID"
+            docker wait "$B_ID"
+            echo "container_b_exit=$(docker inspect "$B_ID" --format '{{.State.ExitCode}}')"
+            docker logs "$B_ID"
+            docker rm -f "$B_ID" >/dev/null
+          } > "$LOG" 2>&1 || rc=$?
+          tail -60 "$LOG"
+
+          a_exit=$(grep -o 'container_a_exit=[0-9]*' "$LOG" | tail -1 | cut -d= -f2)
+          b_exit=$(grep -o 'container_b_exit=[0-9]*' "$LOG" | tail -1 | cut -d= -f2)
+          a_id=$(grep -o 'container_a_id=[0-9a-f]*' "$LOG" | tail -1 | cut -d= -f2)
+          b_id=$(grep -o 'container_b_id=[0-9a-f]*' "$LOG" | tail -1 | cut -d= -f2)
+          echo "parsed: a_exit=$a_exit b_exit=$b_exit a_id=${a_id:0:12} b_id=${b_id:0:12}"
+
+          if [ "$rc" -eq 0 ] && [ "${a_exit:-1}" = "0" ] && [ "${b_exit:-1}" = "0" ] \
+             && grep -q '"match": true' "$LOG"; then
+            echo "pass" > "$DIR/volume.status"
           else
-            echo "fail" > "$GITHUB_WORKSPACE/r41-evidence/volume.status"
-            exit 1
+            echo "fail:a_exit=${a_exit:-none},b_exit=${b_exit:-none}" > "$DIR/volume.status"
+            echo "::error title=volume::persistence across container replacement failed"
+            rc=1
           fi
+          docker volume rm "$VOLUME" >/dev/null 2>&1 || true
+          exit "$rc"
 
       - name: SIGTERM graceful shutdown
         if: always() && steps.build.outcome == 'success'
-        continue-on-error: true
         run: |
-          set -euo pipefail
-          DIR="$GITHUB_WORKSPACE/r41-evidence"
-          LOG="$DIR/r41-sigterm.log"
-          NAME="r41-sigterm-${{ github.run_id }}"
-          set +e
-          docker run -d --name "$NAME" \
-            -e POCKETSCORE_ENVIRONMENT=test \
-            -e POCKETSCORE_ACCESS_GATE_MODE=off \
-            -e POCKETSCORE_MODEL_PRELOAD=false \
-            -p 18080:8000 \
-            "$IMAGE" 2>&1 | tee "$LOG"
-          START_RC=${PIPESTATUS[0]}
-          set -e
-          echo "container_start_exit=$START_RC" | tee -a "$LOG"
-
-          # Distinguish "the container never started" from "it started but /health
-          # never answered". Conflating them is how a port clash gets misreported
-          # as an application bug (and vice versa).
-          reason=""
-          if [ "$START_RC" -ne 0 ]; then
-            reason="container_start_failed"
-            echo "reason=$reason" | tee -a "$LOG"
-            echo "fail:$reason" > "$DIR/sigterm.status"
-          else
-            echo "--- waiting for /health" | tee -a "$LOG"
+          set -uo pipefail
+          DIR="$GITHUB_WORKSPACE/$EVIDENCE"
+          LOG="$DIR/sigterm.log"
+          NAME="r41b1-sigterm-${{ github.run_id }}"
+          PORT=18080
+          rc=0
+          {
+            echo "== start container =="
+            if ! docker run -d --name "$NAME" \
+                 -e POCKETSCORE_ENVIRONMENT=test \
+                 -e POCKETSCORE_ACCESS_GATE_MODE=off \
+                 -e POCKETSCORE_MODEL_PRELOAD=false \
+                 -p "$PORT:8000" "$IMAGE"; then
+              echo "container_start_failed"
+              exit 3
+            fi
+            echo "== wait for /health =="
             healthy=no
-            for _ in $(seq 1 60); do
-              if curl -fsS --max-time 2 http://127.0.0.1:18080/health > /dev/null 2>&1; then
-                healthy=yes
-                break
+            for _ in $(seq 1 90); do
+              if curl -fsS --max-time 2 "http://127.0.0.1:$PORT/health" >/dev/null 2>&1; then
+                healthy=yes; break
               fi
               sleep 1
             done
-            echo "health_reachable=$healthy" | tee -a "$LOG"
-            curl -fsS http://127.0.0.1:18080/health 2>&1 | tee -a "$LOG" || true
-
+            echo "health_reachable=$healthy"
             if [ "$healthy" != "yes" ]; then
-              echo "--- container state while /health was unreachable" | tee -a "$LOG"
-              docker inspect "$NAME" --format 'status={{.State.Status}} running={{.State.Running}} exit={{.State.ExitCode}}' | tee -a "$LOG" || true
-              docker logs "$NAME" 2>&1 | tail -40 | tee -a "$LOG" || true
-              reason="health_unreachable"
-            else
-              echo "--- sending SIGTERM" | tee -a "$LOG"
-              START=$(date +%s)
-              docker kill --signal=TERM "$NAME" | tee -a "$LOG" || true
-              docker wait "$NAME" | tee -a "$LOG" || true
-              END=$(date +%s)
-              EXIT_CODE=$(docker inspect "$NAME" --format '{{.State.ExitCode}}')
-              OOM=$(docker inspect "$NAME" --format '{{.State.OOMKilled}}')
-              echo "exit_code=$EXIT_CODE oom_killed=$OOM shutdown_seconds=$((END - START))" | tee -a "$LOG"
-              echo "--- last 40 log lines" | tee -a "$LOG"
-              docker logs "$NAME" 2>&1 | tail -40 | tee -a "$LOG" || true
-              if [ "$EXIT_CODE" != "0" ]; then
-                reason="nonzero_exit_${EXIT_CODE}"
-              elif [ "$OOM" = "true" ]; then
-                reason="oom_killed"
-              fi
+              echo "health_unreachable"
+              docker inspect "$NAME" --format 'status={{.State.Status}} running={{.State.Running}}'
+              docker logs "$NAME"
+              exit 4
             fi
-            docker rm -f "$NAME" > /dev/null 2>&1 || true
-            if [ -z "$reason" ]; then
-              echo "pass" > "$DIR/sigterm.status"
-            else
-              echo "fail:$reason" | tee -a "$LOG"
-              echo "fail:$reason" > "$DIR/sigterm.status"
-            fi
+            curl -fsS "http://127.0.0.1:$PORT/health"
+            echo "== send SIGTERM =="
+            START=$(date +%s)
+            docker kill --signal=TERM "$NAME"
+            docker wait "$NAME" || true
+            END=$(date +%s)
+            CODE=$(docker inspect "$NAME" --format '{{.State.ExitCode}}')
+            OOM=$(docker inspect "$NAME" --format '{{.State.OOMKilled}}')
+            echo "exit_code=$CODE oom_killed=$OOM shutdown_seconds=$((END - START))"
+            echo "== last 40 log lines =="
+            docker logs "$NAME" | tail -40
+            docker rm -f "$NAME" >/dev/null 2>&1 || true
+            [ "$CODE" = "0" ] && [ "$OOM" != "true" ]
+          } > "$LOG" 2>&1 || rc=$?
+          tail -50 "$LOG"
+          code=$(grep -o 'exit_code=[0-9-]*' "$LOG" | tail -1 | cut -d= -f2)
+          if [ "$rc" -eq 0 ] && [ "${code:-x}" = "0" ]; then
+            echo "pass" > "$DIR/sigterm.status"
+          else
+            echo "fail:exit_${rc},container_exit_${code:-none}" > "$DIR/sigterm.status"
+            echo "::error title=sigterm::graceful shutdown failed (step rc=$rc, container exit=${code:-none})"
           fi
-          test -z "$reason"
+          exit "$rc"
 
       - name: Image vulnerability scan (Trivy, pinned digest)
         if: always() && steps.build.outcome == 'success'
-        continue-on-error: true
         run: |
-          set -euo pipefail
-          DIR="$GITHUB_WORKSPACE/r41-evidence"
-          set +e
+          set -uo pipefail
+          DIR="$GITHUB_WORKSPACE/$EVIDENCE"
+          LOG="$DIR/trivy.log"
+          rc=0
           docker run --rm \
             -v /var/run/docker.sock:/var/run/docker.sock \
             -v "$DIR:/work" \
             "$TRIVY_IMAGE" image \
               --format json \
-              --output /work/r41-trivy-report.json \
+              --output /work/trivy.json \
               --severity CRITICAL,HIGH,MEDIUM,LOW \
               --scanners vuln \
-              "$IMAGE" 2>&1 | tee "$DIR/r41-trivy.log"
-          RC=${PIPESTATUS[0]}
-          set -e
-          echo "trivy_exit=$RC" | tee -a "$DIR/r41-trivy.log"
-          if [ -s "$DIR/r41-trivy-report.json" ]; then
-            python3 - "$DIR/r41-trivy-report.json" <<'PY'
+              "$IMAGE" > "$LOG" 2>&1 || rc=$?
+          tail -20 "$LOG"
+          if [ "$rc" -eq 0 ] && [ -s "$DIR/trivy.json" ]; then
+            python3 - "$DIR/trivy.json" <<'PY'
           import json
           import sys
 
@@ -605,58 +669,25 @@ jobs:
               for finding in result.get("Vulnerabilities") or []:
                   severity = finding.get("Severity", "UNKNOWN")
                   counts[severity] = counts.get(severity, 0) + 1
-                  packages.add(finding.get("PkgName"))
+                  packages.add(str(finding.get("PkgName")))
 
           print("trivy severity counts:", counts)
-          print("affected packages:", sorted(packages))
+          print("affected packages:", sorted(packages)[:40])
           PY
             echo "pass" > "$DIR/trivy.status"
           else
-            echo "no report produced" | tee -a "$DIR/r41-trivy.log"
-            echo "fail" > "$DIR/trivy.status"
+            echo "fail:exit_$rc" > "$DIR/trivy.status"
+            echo "::error title=trivy::image scan failed (exit $rc)"
+            rc=1
           fi
-
-      - name: Full backend test suite inside the container
-        if: always() && steps.build.outcome == 'success'
-        continue-on-error: true
-        run: |
-          set -euo pipefail
-          DIR="$GITHUB_WORKSPACE/r41-evidence"
-          LOG="$DIR/r41-containment-tests.log"
-          # The runtime image deliberately has no pytest (R.2 split), so the test
-          # tools are installed into the throwaway container only.
-          set +e
-          docker run --rm \
-            -v "$PWD/backend/tests:/tests:ro" \
-            -v "$PWD/tests/fixtures:/fixtures:ro" \
-            -v "$PWD:/repo:ro" \
-            -w /app \
-            -e HOME=/app/tmp \
-            -e NUMBA_CACHE_DIR=/app/tmp/numba \
-            -e MPLCONFIGDIR=/app/tmp/mpl \
-            -e POCKETSCORE_ENVIRONMENT=test \
-            -e POCKETSCORE_ACCESS_GATE_MODE=off \
-            -e POCKETSCORE_MODEL_PRELOAD=false \
-            -e POCKETSCORE_REPO_ROOT=/repo \
-            --entrypoint sh \
-            "$IMAGE" -c '
-              python -m pip install --user --quiet --no-cache-dir pytest==9.2.0 pytest-asyncio==1.5.0 &&
-              exec python -m pytest -q -p no:cacheprovider --basetemp=/app/tmp/pytest /tests
-            ' 2>&1 | tee "$LOG"
-          RC=${PIPESTATUS[0]}
-          set -e
-          echo "exit=$RC" >> "$LOG"
-          # informational: recorded as .result, not as a gating .status
-          echo "exit=$RC" > "$DIR/in-image-pytest.result"
-          grep -E "passed|failed|error" "$LOG" | tail -3 | tee -a "$DIR/in-image-pytest.result" || true
+          exit "$rc"
 
       - name: Image content checks
         if: always() && steps.build.outcome == 'success'
-        continue-on-error: true
         run: |
-          set -euo pipefail
-          DIR="$GITHUB_WORKSPACE/r41-evidence"
-          LOG="$DIR/r41-image-content.log"
+          set -uo pipefail
+          DIR="$GITHUB_WORKSPACE/$EVIDENCE"
+          LOG="$DIR/image-content.log"
           cat > "$RUNNER_TEMP/content_check.py" <<'PY'
           import importlib.util
           import sys
@@ -669,30 +700,76 @@ jobs:
                   bad.append(name)
           sys.exit(1 if bad else 0)
           PY
-          set +e
+          rc=0
           {
             echo "== development tooling must be absent =="
-            docker run --rm -i --entrypoint python "$IMAGE" - < "$RUNNER_TEMP/content_check.py"
-            TOOLS_RC=$?
-            echo "tools_check_exit=$TOOLS_RC"
+            docker run --rm --entrypoint python -w /app "$IMAGE" -c "$(cat "$RUNNER_TEMP/content_check.py")"
             echo "== installed distribution list =="
             docker run --rm --entrypoint python "$IMAGE" -m pip freeze
-            echo "== secrets and stray state must not be baked in =="
-            docker run --rm --entrypoint sh "$IMAGE" -c \
-              'ls -la /app; test ! -e /app/.env && echo ".env absent (ok)"; test ! -e /app/data && echo "no baked data dir (ok)"'
-          } 2>&1 | tee "$LOG"
-          set -e
-          if grep -q 'pytest: PRESENT' "$LOG" || grep -q 'ruff: PRESENT' "$LOG" || grep -q 'tools_check_exit=[^0]' "$LOG"; then
-            echo "fail" > "$DIR/image-content.status"
-          else
+            echo "== no secrets, no baked data =="
+            docker run --rm --entrypoint sh "$IMAGE" -c 'test ! -e /app/.env && echo ".env absent"; test ! -e /app/data && echo "no baked data dir"; ls -la /data'
+          } > "$LOG" 2>&1 || rc=$?
+          tail -40 "$LOG"
+          if [ "$rc" -eq 0 ] && ! grep -qE '^(pytest|pytest_asyncio|ruff): PRESENT' "$LOG"; then
             echo "pass" > "$DIR/image-content.status"
+          else
+            echo "fail:exit_$rc" > "$DIR/image-content.status"
+            echo "::error title=image-content::image contains development tooling or forbidden state"
+            rc=1
           fi
+          exit "$rc"
+
+      - name: Full backend test suite inside the container
+        if: always() && steps.build.outcome == 'success'
+        run: |
+          set -uo pipefail
+          DIR="$GITHUB_WORKSPACE/$EVIDENCE"
+          LOG="$DIR/full-backend-tests.log"
+          rc=0
+          docker run --rm \
+            -v "$PWD:/repo:ro" \
+            -w /app \
+            -e HOME=/app/tmp \
+            -e NUMBA_CACHE_DIR=/app/tmp/numba \
+            -e MPLCONFIGDIR=/app/tmp/mpl \
+            -e POCKETSCORE_ENVIRONMENT=test \
+            -e POCKETSCORE_ACCESS_GATE_MODE=off \
+            -e POCKETSCORE_MODEL_PRELOAD=false \
+            -e POCKETSCORE_REPO_ROOT=/repo \
+            --entrypoint sh \
+            "$IMAGE" -c '
+              python -m pip install --user --quiet --no-cache-dir pytest==9.2.0 pytest-asyncio==1.5.0 &&
+              exec python -m pytest -q -p no:cacheprovider --basetemp=/app/tmp/pytest /repo/backend/tests
+            ' > "$LOG" 2>&1 || rc=$?
+          tail -80 "$LOG"
+          # informational by design: the runtime image has no pytest, so this runs
+          # in a throwaway container and must not mask the twelve gating checks.
+          {
+            echo "exit=$rc"
+            grep -E "[0-9]+ (passed|failed)" "$LOG" | tail -2 || true
+          } > "$DIR/in-image-pytest.result"
+          grep -E "Interrupted|errors during collection|ERROR " "$LOG" | tail -10 >> "$DIR/in-image-pytest.result" || true
+          exit 0
+
+      - name: Fill missing status files
+        if: always()
+        run: |
+          set -uo pipefail
+          DIR="$GITHUB_WORKSPACE/$EVIDENCE"
+          for name in build image-metadata python-version user app-import audio-deps \
+                      inference sqlite volume sigterm trivy image-content; do
+            if [ ! -s "$DIR/$name.status" ]; then
+              echo "fail:not_executed" > "$DIR/$name.status"
+              echo "recorded not_executed for $name"
+            fi
+          done
+          ls -1 "$DIR"/*.status | sed -n '1,40p'
 
       - name: Summarise the evidence
         if: always()
         run: |
-          set -euo pipefail
-          DIR="$GITHUB_WORKSPACE/r41-evidence"
+          set -uo pipefail
+          DIR="$GITHUB_WORKSPACE/$EVIDENCE"
           python3 - "$DIR" <<'PY'
           import json
           import os
@@ -701,9 +778,6 @@ jobs:
 
           directory = pathlib.Path(sys.argv[1])
 
-          # Every gating step must leave a status file. A skipped step (for example
-          # because the build failed) leaves nothing behind, and "nothing behind"
-          # must count as a failure - otherwise a partial run could look clean.
           EXPECTED = [
               "build",
               "image-metadata",
@@ -719,49 +793,75 @@ jobs:
               "image-content",
           ]
 
-          status = {}
-          for entry in sorted(directory.glob("*.status")):
-              status[entry.stem] = entry.read_text(encoding="utf-8").strip()
+          LOG_FOR = {
+              "build": "docker-build.log",
+              "image-metadata": "docker-image-metadata.log",
+              "python-version": "container-identity.log",
+              "user": "container-identity.log",
+              "app-import": "application-imports.log",
+              "audio-deps": "audio-dependencies.log",
+              "inference": "basic-pitch-inference.log",
+              "sqlite": "sqlite-wal.log",
+              "volume": "volume-persistence.log",
+              "sigterm": "sigterm.log",
+              "trivy": "trivy.log",
+              "image-content": "image-content.log",
+          }
 
-          missing = [name for name in EXPECTED if name not in status]
+          status = {}
+          for name in EXPECTED:
+              path = directory / f"{name}.status"
+              status[name] = path.read_text(encoding="utf-8").strip() if path.exists() else "missing"
+
+          pytest_result = (directory / "in-image-pytest.result").read_text(encoding="utf-8").strip() \
+              if (directory / "in-image-pytest.result").exists() else "not executed"
 
           summary = {
+              "phase": "R.4.1-B.1",
               "workflow": os.environ.get("GITHUB_WORKFLOW"),
               "run_id": os.environ.get("GITHUB_RUN_ID"),
               "run_attempt": os.environ.get("GITHUB_RUN_ATTEMPT"),
               "commit_sha": os.environ.get("GITHUB_SHA"),
               "branch": os.environ.get("GITHUB_REF_NAME"),
               "runner_os": os.environ.get("RUNNER_OS"),
-              "started_at": (directory / "r41-started-at.txt").read_text(encoding="utf-8").strip()
-              if (directory / "r41-started-at.txt").exists() else None,
+              "started_at": (directory / "started-at.txt").read_text(encoding="utf-8").strip()
+              if (directory / "started-at.txt").exists() else None,
               "build_exit": os.environ.get("build_exit"),
               "build_seconds": os.environ.get("build_seconds"),
-              "expected_status_files": EXPECTED,
-              "missing_status_files": missing,
               "checks": status,
-              "informational": {
-                  "in_image_pytest": (directory / "in-image-pytest.result").read_text(encoding="utf-8").strip()
-                  if (directory / "in-image-pytest.result").exists() else None,
-              },
+              "informational": {"in_image_pytest": pytest_result},
           }
-          (directory / "r41-test-summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
+
+          (directory / "r41b1-test-summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
+
+          lines = ["", "| check | status | log |", "| --- | --- | --- |"]
+          for name in EXPECTED:
+              lines.append(f"| {name} | {status[name]} | `{LOG_FOR.get(name, '-')}` |")
+          lines.append("")
+          lines.append("### informational")
+          lines.append("")
+          lines.append("```")
+          lines.append(pytest_result)
+          lines.append("```")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as handle:
+              handle.write("\n".join(lines) + "\n")
+
           print(json.dumps(summary, indent=2))
 
-          failed = [name for name, value in status.items() if value != "pass"]
-          if missing:
-              print("MISSING STATUS FILES:", missing)
+          failed = [name for name in EXPECTED if status[name] != "pass"]
+          for name in failed:
+              print(f"::error title={name}::{status[name]} (see {LOG_FOR.get(name, 'evidence')})")
           if failed:
-              print("FAILED CHECKS:", [f"{name}={status[name]}" for name in failed])
-          if missing or failed:
+              print("FAILED CHECKS:", failed)
               sys.exit(1)
-          print("all evidence checks passed")
+          print("all twelve gating checks passed")
           PY
 
       - name: Upload evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: r41-docker-python312-evidence-${{ github.run_id }}
-          path: r41-evidence/
+          name: r41b1-docker-python312-evidence-${{ github.run_id }}
+          path: r41b1-evidence/
           if-no-files-found: warn
           retention-days: 30
