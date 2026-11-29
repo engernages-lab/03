@@ -1,0 +1,111 @@
+#!/usr/bin/env python3
+"""R.4.2: gate the workflow on the thirteen evidence status files.
+
+Same contract as the R.4.1-B.1 summary: a missing file is a failure, an empty file
+is a failure, anything other than `pass` is a failure, and every failing check is
+emitted as a GitHub error annotation plus a row in the job summary.
+
+Usage: python scripts/ci/r42_summary.py r42-evidence
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import pathlib
+import sys
+
+EXPECTED = [
+    "environment",
+    "production-lock-audit",
+    "production-install",
+    "production-pip-check",
+    "production-isolation",
+    "development-lock-audit",
+    "development-install",
+    "development-tools",
+    "hash-negative-test",
+    "audio-dependencies",
+    "inference",
+    "backend-tests",
+    "security-audit",
+]
+
+LOG_FOR = {
+    "environment": "environment.log",
+    "production-lock-audit": "production-lock-audit.log",
+    "production-install": "production-install.log",
+    "production-pip-check": "production-pip-check.log",
+    "production-isolation": "production-isolation.log",
+    "development-lock-audit": "development-lock-audit.log",
+    "development-install": "development-install.log",
+    "development-tools": "development-tools.log",
+    "hash-negative-test": "hash-negative-test.log",
+    "audio-dependencies": "audio-dependencies.log",
+    "inference": "basic-pitch-inference.log",
+    "backend-tests": "backend-tests.log",
+    "security-audit": "security-audit.log",
+}
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = list(sys.argv[1:] if argv is None else argv)
+    if not args:
+        print("usage: r42_summary.py <evidence-dir>")
+        return 2
+    directory = pathlib.Path(args[0])
+
+    status: dict[str, str] = {}
+    for name in EXPECTED:
+        path = directory / f"{name}.status"
+        status[name] = path.read_text(encoding="utf-8").strip() if path.exists() else "missing"
+
+    security_path = directory / "security-summary.json"
+    security = json.loads(security_path.read_text(encoding="utf-8")) if security_path.exists() else {}
+
+    record = {
+        "phase": "R.4.2",
+        "workflow": os.environ.get("GITHUB_WORKFLOW"),
+        "run_id": os.environ.get("GITHUB_RUN_ID"),
+        "commit_sha": os.environ.get("GITHUB_SHA"),
+        "branch": os.environ.get("GITHUB_REF_NAME"),
+        "runner_os": os.environ.get("RUNNER_OS"),
+        "started_at": (directory / "started-at.txt").read_text(encoding="utf-8").strip()
+        if (directory / "started-at.txt").exists() else None,
+        "install_seconds": os.environ.get("install_seconds"),
+        "dev_install_seconds": os.environ.get("dev_install_seconds"),
+        "checks": status,
+        "security": security,
+    }
+    (directory / "r42-test-summary.json").write_text(json.dumps(record, indent=2), encoding="utf-8")
+
+    lines = ["", "| check | status | log |", "| --- | --- | --- |"]
+    for name in EXPECTED:
+        lines.append(f"| {name} | {status[name]} | `{LOG_FOR[name]}` |")
+    if security:
+        lines += ["", "### advisories", ""]
+        for scope, findings in security.items():
+            if findings is None:
+                lines.append(f"- {scope}: no report")
+                continue
+            ids = sorted({str(item.get("id")) for item in findings})
+            lines.append(f"- {scope}: {len(findings)} advisories {', '.join(ids)}")
+    summary_file = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary_file:
+        with open(summary_file, "a", encoding="utf-8") as handle:
+            handle.write("\n".join(lines) + "\n")
+
+    print(json.dumps(record, indent=2))
+
+    failed = [name for name in EXPECTED if status[name] != "pass"]
+    for name in failed:
+        print(f"::error title={name}::{status[name]} (see {LOG_FOR[name]})")
+    if failed:
+        print("FAILED CHECKS:", failed)
+        return 1
+    print("all thirteen gating checks passed")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
