@@ -1,7 +1,12 @@
 # The audio transcription model package.
 #
+# Pinned to an exact version on purpose: it is installed outside
+# requirements.lock, so nothing else would stop a new 0.4.x release from
+# silently changing what CI and the image install. Bumping it is a deliberate
+# edit here, and the R.4.2 workflow asserts the installed version first.
+#
 # Install with --no-deps (Dockerfile does this) so pip does not pull TensorFlow
-# on Linux/Python 3.11: the platform marker in basic-pitch 0.4.0 asks for
+# on Linux/Python 3.11+: the platform marker in basic-pitch 0.4.0 asks for
 # tensorflow>=2.4.1 there, but this project runs the shipped nmp.onnx graph via
 # onnxruntime. The non-TF dependency closure is pinned in requirements.txt.
-basic-pitch>=0.4,<0.5
+basic-pitch==0.4.0

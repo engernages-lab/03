@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
-"""R.4.2: gate the workflow on the thirteen evidence status files.
+"""R.4.2: gate the workflow on the fourteen evidence status files.
 
 Same contract as the R.4.1-B.1 summary: a missing file is a failure, an empty file
 is a failure, anything other than `pass` is a failure, and every failing check is
 emitted as a GitHub error annotation plus a row in the job summary.
+
+The model package is one of the fourteen: basic-pitch lives outside the hashed lock
+files and is verified by its own step, so it carries its own status.
 
 Usage: python scripts/ci/r42_summary.py r42-evidence
 """
@@ -29,6 +32,7 @@ EXPECTED = [
     "inference",
     "backend-tests",
     "security-audit",
+    "model-package",
 ]
 
 LOG_FOR = {
@@ -45,6 +49,7 @@ LOG_FOR = {
     "inference": "basic-pitch-inference.log",
     "backend-tests": "backend-tests.log",
     "security-audit": "security-audit.log",
+    "model-package": "model-package.log",
 }
 
 
@@ -103,7 +108,7 @@ def main(argv: list[str] | None = None) -> int:
     if failed:
         print("FAILED CHECKS:", failed)
         return 1
-    print("all thirteen gating checks passed")
+    print(f"all {len(EXPECTED)} gating checks passed")
     return 0
 
 

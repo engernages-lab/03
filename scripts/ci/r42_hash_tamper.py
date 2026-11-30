@@ -53,6 +53,10 @@ def main(argv: list[str] | None = None) -> int:
         print("no pinned requirement found")
         return 1
 
+    if not name or not version:
+        print("the pinned package name or version is empty; refusing to tamper")
+        return 1
+
     block = lines[start:end]
     hashes = [HASH.match(line) for line in block]
     original = [match.group("digest") for match in hashes if match]
