@@ -1,0 +1,210 @@
+# R.4.3 - Docker runtime verification.
+#
+# PURPOSE: prove the backend/Dockerfile builds on Linux + Python 3.12 using the
+# hash-locked production install (`--require-hashes -r requirements.lock`) plus the
+# independent Basic Pitch model package, and that the resulting image satisfies the
+# runtime contract R.4.1-B.1 already verified (non-root uid/gid 10001, no dev
+# tooling, TensorFlow absent, healthcheck present, graceful SIGTERM, python 3.12).
+#
+# SCOPE: verification only. Nothing is pushed to a registry, Railway is never
+# contacted, and no lock file, requirement or dependency version is modified.
+
+name: R4.3 docker runtime verification
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - ci/r4.3-docker-runtime
+
+permissions:
+  contents: read
+
+concurrency:
+  group: r43-docker-runtime-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  EVIDENCE: r43-evidence
+  IMAGE: pocketscore-r43:test
+
+jobs:
+  verify:
+    name: Verify Docker runtime image
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Check out the verification branch
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+
+      - name: Prepare evidence directory
+        run: |
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/$EVIDENCE"
+          date -u +%Y-%m-%dT%H:%M:%SZ | tee "$GITHUB_WORKSPACE/$EVIDENCE/started-at.txt"
+
+      - name: Dockerfile static audit
+        run: |
+          set -uo pipefail
+          DIR="$GITHUB_WORKSPACE/$EVIDENCE"
+          LOG="$DIR/dockerfile-audit.log"
+          rc=0
+          {
+            echo "== python base image (must be 3.12, digest-pinned) =="
+            grep -n "^FROM python:3.12-slim@" backend/Dockerfile
+            echo "== production lock reference (must use --require-hashes) =="
+            grep -n "requirements.lock" backend/Dockerfile
+            grep -n -- "--require-hashes" backend/Dockerfile
+            echo "== must NOT reference requirements.txt for the runtime install =="
+            if grep -nE "pip install.*-r requirements\.txt" backend/Dockerfile; then
+              echo "PROBLEM: runtime install still uses requirements.txt (no hash lock)"
+              exit 5
+            fi
+            echo "requirements.txt runtime-install reference: absent (good)"
+            echo "== model package install (must be --no-deps, version-pinned via file) =="
+            grep -n -- "--no-deps" backend/Dockerfile
+            grep -nE "^basic-pitch==0.4.0$" backend/requirements-model.txt
+            echo "== non-root user =="
+            grep -nE "groupadd .*10001|useradd .*10001" backend/Dockerfile
+            grep -n "^USER 10001:10001" backend/Dockerfile
+            echo "== healthcheck =="
+            grep -n "^HEALTHCHECK" backend/Dockerfile
+            echo "== SIGTERM (exec + graceful shutdown) =="
+            grep -n "exec python -m uvicorn" backend/Dockerfile
+            grep -n "timeout-graceful-shutdown" backend/Dockerfile
+          } > "$LOG" 2>&1 || rc=$?
+          cat "$LOG"
+          if [ "$rc" -eq 0 ]; then
+            echo "pass" > "$DIR/dockerfile-audit.status"
+          else
+            echo "fail:exit_$rc" > "$DIR/dockerfile-audit.status"
+            echo "::error title=dockerfile-audit::static audit failed (exit $rc)"
+          fi
+          exit "$rc"
+
+      - name: Build the image
+        run: |
+          set -uo pipefail
+          DIR="$GITHUB_WORKSPACE/$EVIDENCE"
+          LOG="$DIR/docker-build.log"
+          START=$(date +%s)
+          rc=0
+          docker build -f backend/Dockerfile -t "$IMAGE" . > "$LOG" 2>&1 || rc=$?
+          ELAPSED=$(( $(date +%s) - START ))
+          echo "build_exit=$rc build_seconds=$ELAPSED" | tee -a "$LOG"
+          tail -40 "$LOG"
+          if [ "$rc" -eq 0 ]; then
+            echo "pass" > "$DIR/build.status"
+          else
+            echo "fail:exit_$rc" > "$DIR/build.status"
+            echo "::error title=build::docker build failed (exit $rc)"
+          fi
+          exit "$rc"
+
+      - name: Image metadata (python, user, base)
+        if: always() && steps.build.outcome == 'success'
+        run: |
+          set -uo pipefail
+          DIR="$GITHUB_WORKSPACE/$EVIDENCE"
+          LOG="$DIR/image-metadata.log"
+          rc=0
+          {
+            echo "== python version (must be 3.12) =="
+            docker run --rm --entrypoint python "$IMAGE" --version
+            echo "== runtime user (must be uid=10001 gid=10001) =="
+            docker run --rm --entrypoint sh "$IMAGE" -c 'id'
+          } > "$LOG" 2>&1 || rc=$?
+          grep -q "Python 3\.12\." "$LOG" || { echo "PROBLEM: python is not 3.12"; rc=1; }
+          grep -q "uid=10001.*gid=10001" "$LOG" || { echo "PROBLEM: wrong uid/gid"; rc=1; }
+          cat "$LOG"
+          if [ "$rc" -eq 0 ]; then
+            echo "pass" > "$DIR/image-metadata.status"
+          else
+            echo "fail:exit_$rc" > "$DIR/image-metadata.status"
+            echo "::error title=image-metadata::metadata check failed (exit $rc)"
+          fi
+          exit "$rc"
+
+      - name: App imports, model and dev-tool isolation
+        if: always() && steps.build.outcome == 'success'
+        run: |
+          set -uo pipefail
+          DIR="$GITHUB_WORKSPACE/$EVIDENCE"
+          LOG="$DIR/runtime-checks.log"
+          rc=0
+          probe=$(cat <<'PY'
+          import importlib.util as u
+          import sys
+          import os
+          try:
+              import app.main  # noqa: F401
+              print("app.main import OK")
+          except Exception as e:  # noqa: BLE001
+              print(f"app.main import FAILED: {e}")
+              sys.exit(1)
+          for mod in ("basic_pitch", "basic_pitch.inference", "onnxruntime"):
+              if u.find_spec(mod) is None:
+                  print(f"MISSING: {mod}")
+                  sys.exit(1)
+          print("basic_pitch + basic_pitch.inference + onnxruntime import OK")
+          assert u.find_spec("tensorflow") is None, "TensorFlow leaked into the image"
+          print("tensorflow absent (good)")
+          from importlib.metadata import version
+          v = version("basic-pitch")
+          assert v == "0.4.0", f"basic-pitch version drift: {v}"
+          print(f"basic-pitch version {v} (exact)")
+          from basic_pitch import ICASSP_2022_MODEL_PATH
+          assert os.path.getsize(ICASSP_2022_MODEL_PATH) > 0
+          print(f"nmp.onnx present: {ICASSP_2022_MODEL_PATH} bytes")
+          PY
+          )
+          {
+            docker run --rm --entrypoint python "$IMAGE" -c "$probe"
+            echo "== dev tooling must be absent =="
+            for tool in pytest ruff; do
+              if docker run --rm --entrypoint python "$IMAGE" -c "import importlib.util as u; raise SystemExit(0 if u.find_spec('$tool') is None else 1)"; then
+                echo "$tool: absent (good)"
+              else
+                echo "PROBLEM: $tool leaked into the image"
+                exit 6
+              fi
+            done
+          } > "$LOG" 2>&1 || rc=$?
+          cat "$LOG"
+          if [ "$rc" -eq 0 ]; then
+            echo "pass" > "$DIR/runtime-checks.status"
+          else
+            echo "fail:exit_$rc" > "$DIR/runtime-checks.status"
+            echo "::error title=runtime-checks::runtime isolation checks failed (exit $rc)"
+          fi
+          exit "$rc"
+      - name: Fill missing status files
+        if: always()
+        run: |
+          set -uo pipefail
+          DIR="$GITHUB_WORKSPACE/$EVIDENCE"
+          for name in dockerfile-audit build image-metadata runtime-checks; do
+            if [ ! -s "$DIR/$name.status" ]; then
+              echo "fail:not_executed" > "$DIR/$name.status"
+              echo "recorded not_executed for $name"
+            fi
+          done
+          ls -1 "$DIR"/*.status
+
+      - name: Summarise the evidence
+        if: always()
+        run: |
+          set -uo pipefail
+          # The registry lives in scripts/ci/r43_summary.py: four status files, one
+          # authority. No heredoc Python in the workflow, so there is nothing for a
+          # re-indent pass to mangle.
+          python3 scripts/ci/r43_summary.py "$GITHUB_WORKSPACE/$EVIDENCE"
+
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: r43-docker-runtime-evidence-${{ github.run_id }}
+          path: r43-evidence/
+          if-no-files-found: warn
+          retention-days: 30

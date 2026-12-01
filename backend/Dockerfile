@@ -52,16 +52,29 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends libsndfile1 ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
-COPY backend/requirements.txt ./requirements.txt
+# R.4.3.1: production install is hash-locked. The lock file is compiled from
+# requirements.txt with `--generate-hashes` (comment `# via -r backend/requirements.txt`
+# above each pin is the proof), so it is a complete, hash-pinned superset of the
+# runtime set. Installing with --require-hashes makes every wheel's download content
+# verified; a range constraint in requirements.txt could otherwise let CI and the
+# image drift apart. Crucially the model package's non-TensorFlow closure
+# (onnxruntime, librosa, resampy, pretty-midi, mir-eval, numba, scikit-learn,
+# audioread, soundfile, ...) is all in the lock, so this is the single source of
+# truth for the runtime image.
+COPY backend/requirements.lock ./requirements.lock
 COPY backend/requirements-model.txt ./requirements-model.txt
 # The model package is installed WITHOUT its declared deps: on Linux + Python
 # 3.12 basic-pitch asks for tensorflow (~600 MB) although this project runs the
-# bundled nmp.onnx through onnxruntime. Its non-TF closure is in requirements.txt.
-RUN pip install --upgrade pip \
-    && pip install -r requirements.txt \
-    && pip install --no-deps -r requirements-model.txt \
+# bundled nmp.onnx through onnxruntime (its non-TF closure comes from the lock).
+# basic-pitch itself is deliberately OUTSIDE the hash lock (see requirements-model.txt),
+# so `--no-deps` keeps its TensorFlow extra away while the lock supplies the rest.
+RUN python -m pip install --upgrade pip \
+    && python -m pip install --require-hashes --no-cache-dir -r requirements.lock \
+    && python -m pip install --no-deps --no-cache-dir -r requirements-model.txt \
     && python -c "import basic_pitch, onnxruntime; print('basic_pitch + onnxruntime OK')" \
-    && python -c "import importlib.util as u; assert u.find_spec('tensorflow') is None, 'TensorFlow leaked into the image'"
+    && python -c "import importlib.util as u; assert u.find_spec('tensorflow') is None, 'TensorFlow leaked into the image'" \
+    && python -c "from importlib.metadata import version as v; assert v('basic-pitch') == '0.4.0', 'basic-pitch version drift'" \
+    && python -c "from basic_pitch import ICASSP_2022_MODEL_PATH as p; import os; assert os.path.isfile(p) and os.path.getsize(p) > 0, 'nmp.onnx missing or empty'"
 
 COPY backend/app ./app
 COPY backend/alembic ./alembic
