@@ -454,11 +454,27 @@ jobs:
             exit 1
           fi
           rc=0
-          ( cd backend && "$GITHUB_WORKSPACE/.venv-development/bin/python" -m pytest -q \
+          # Only one -q is used here: pytest.ini's addopts already carries -q,
+          # so an extra -q would combine into -qq (verbosity -2), which makes
+          # pytest suppress the "N passed" summary line entirely (see
+          # TerminalReporter.summary_stats: `if self.verbosity < -1: return`).
+          ( cd backend && "$GITHUB_WORKSPACE/.venv-development/bin/python" -m pytest \
               -p no:cacheprovider --basetemp=/tmp/pytest-r42 tests ) > "$LOG" 2>&1 || rc=$?
           tail -20 "$LOG"
           if [ "$rc" -eq 0 ] && grep -qE "[0-9]+ passed" "$LOG"; then
             echo "pass" > "$DIR/backend-tests.status"
+          elif [ "$rc" -eq 0 ]; then
+            # pytest exited 0 but no summary line: either everything was
+            # skipped (output like "N skipped") or verbosity swallowed it.
+            # Do not fabricate a pass - record it and let the summary row show it.
+            if grep -qE "[0-9]+ skipped" "$LOG"; then
+              echo "fail:all_skipped" > "$DIR/backend-tests.status"
+              echo "::error title=backend-tests::pytest reported only skipped tests"
+            else
+              echo "fail:no_summary" > "$DIR/backend-tests.status"
+              echo "::error title=backend-tests::pytest exit 0 but no summary line in the log"
+            fi
+            rc=1
           else
             echo "fail:exit_$rc" > "$DIR/backend-tests.status"
             echo "::error title=backend-tests::pytest failed (exit $rc)"
