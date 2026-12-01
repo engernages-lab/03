@@ -375,100 +375,26 @@ jobs:
           fi
           exit "$rc"
 
-      - name: Basic Pitch pin, installation and post-install dependency check
+      - name: Model package Bash strict-mode self-tests
         if: always()
         run: |
           set -uo pipefail
           DIR="$GITHUB_WORKSPACE/$EVIDENCE"
-          LOG="$DIR/model-package.log"
-          STATUS="$DIR/model-package.status"
-          MODEL_FILE="$GITHUB_WORKSPACE/backend/requirements-model.txt"
-          PIN="basic-pitch==0.4.0"
+          # The probe is exercised under bash -e with stubbed interpreters and
+          # fault injection before it is trusted with the real environments.
+          PYTHON_BIN="$GITHUB_WORKSPACE/.venv-audit/bin/python" \
+            bash scripts/ci/test_r42_model_package_probe.sh \
+            | tee "$DIR/model-package-selftest.log"
 
-          fail() {  # $1 message, $2 short reason
-            echo "FAILED: $1" | tee -a "$LOG"
-            echo "fail:$2" > "$STATUS"
-            echo "::error title=model-package::$1"
-            exit 1
-          }
-          : > "$LOG"
-
-          # 1. the requirement file must carry exactly one exact pin, no ranges
-          PIN_COUNT=$(grep -cE '^[[:space:]]*basic-pitch[[:space:]]*==' "$MODEL_FILE")
-          RANGE_COUNT=$(grep -cE '^[[:space:]]*basic-pitch[[:space:]]*(>=|<=|>|<|~=|!=)' "$MODEL_FILE")
-          PIN_TEXT=$(grep -E '^[[:space:]]*basic-pitch[[:space:]]*==' "$MODEL_FILE" | tr -d '[:space:]')
-          {
-            echo "== requirement file =="
-            grep -nE '^[[:space:]]*basic-pitch' "$MODEL_FILE"
-            echo "exact pins      : $PIN_COUNT (expected 1)"
-            echo "pin text        : ${PIN_TEXT:-<none>}"
-            echo "range declarations: $RANGE_COUNT (expected 0)"
-          } >> "$LOG" 2>&1
-          if [ "$PIN_COUNT" != "1" ] || [ "$PIN_TEXT" != "$PIN" ] || [ "$RANGE_COUNT" != "0" ]; then
-            fail "requirements-model.txt must declare exactly one '$PIN' and no range" pin_not_exact
-          fi
-
-          install_env() {  # $1 label, $2 venv directory
-            local label="$1" venv="$2" installed model_path pc_log pc_rc offenders
-            if [ ! -x "$venv/bin/python" ]; then
-              fail "$label virtualenv is missing, the model package was not installed" not_executed
-            fi
-            {
-              echo "== $label: install the model package (--no-deps, no hashes, as the image does) =="
-              "$venv/bin/python" -m pip install --no-deps --no-cache-dir -r "$MODEL_FILE"
-            } >> "$LOG" 2>&1 || fail "$label could not install basic-pitch" install_failed
-
-            installed=$("$venv/bin/python" -c "from importlib.metadata import version; print(version('basic-pitch'))" 2>>"$LOG") \
-              || fail "$label cannot report the basic-pitch version" version_unknown
-            echo "$label installed version: $installed" >> "$LOG"
-            [ "$installed" = "0.4.0" ] || fail "$label installed basic-pitch $installed, expected 0.4.0" version_mismatch
-
-            "$venv/bin/python" -c "import basic_pitch, basic_pitch.inference" >> "$LOG" 2>&1 \
-              || fail "$label cannot import basic_pitch and basic_pitch.inference" import_failed
-
-            model_path=$("$venv/bin/python" -c "from basic_pitch import ICASSP_2022_MODEL_PATH as p; print(p)" 2>>"$LOG") \
-              || fail "$label cannot resolve the bundled model path" model_file_missing
-            case "$model_path" in
-              *nmp.onnx) ;;
-              *) fail "$label model path is not nmp.onnx: $model_path" model_file_missing ;;
-            esac
-            [ -s "$model_path" ] || fail "$label nmp.onnx is missing or empty at $model_path" model_file_missing
-            echo "$label model file: $model_path ($(wc -c < "$model_path") bytes)" >> "$LOG"
-
-            pc_log="$DIR/pip-check-model-$label.log"
-            "$venv/bin/python" -m pip check > "$pc_log" 2>&1
-            pc_rc=$?
-            {
-              echo "== $label: pip check after the model install (exit $pc_rc) =="
-              cat "$pc_log"
-            } >> "$LOG" 2>&1
-            if [ "$pc_rc" -eq 0 ]; then
-              echo "$label: pip check clean" >> "$LOG"
-              return 0
-            fi
-            # The only approved exception is basic-pitch's TensorFlow declaration.
-            # Every other reported problem, and any unclassified failure, is fatal.
-            offenders=$(grep -vE '^[[:space:]]*$' "$pc_log" \
-                        | grep -vE '^basic-pitch [^ ]+ requires [Tt]ensorflow([, ]|$)' || true)
-            if [ -n "$offenders" ]; then
-              echo "$label: unexpected dependency problems:" >> "$LOG"
-              echo "$offenders" >> "$LOG"
-              fail "$label pip check reported problems other than the tensorflow exception" pip_check_conflict
-            fi
-            grep -qE '^basic-pitch [^ ]+ requires [Tt]ensorflow' "$pc_log" \
-              || fail "$label pip check failed but the output is not the approved tensorflow exception" pip_check_unclassified
-            echo "$label: approved exception only (basic-pitch -> tensorflow)" >> "$LOG"
-            return 0
-          }
-
-          install_env production "$GITHUB_WORKSPACE/.venv-production"
-          install_env development "$GITHUB_WORKSPACE/.venv-development"
-
-          tail -30 "$LOG"
-          echo "pass" > "$STATUS"
-          printf '{"version":"0.4.0","requirement":"%s","environments":["production","development"]}\n' \
-            "$PIN" > "$DIR/model-package.json"
-          echo "model-package: both environments installed, imported and pip check accepted"
+      - name: Basic Pitch pin, installation and post-install dependency check
+        if: always()
+        run: |
+          set -uo pipefail
+          # One implementation, tested above: pin check, install, version, import,
+          # bundled model and post-install pip check for both environments.
+          bash scripts/ci/r42_model_package_probe.sh \
+            --evidence "$GITHUB_WORKSPACE/$EVIDENCE" \
+            --workspace "$GITHUB_WORKSPACE"
 
       - name: Linux audio dependencies
         if: always()
