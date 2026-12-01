@@ -83,6 +83,7 @@ jobs:
           exit "$rc"
 
       - name: Build the image
+        id: build
         run: |
           set -uo pipefail
           DIR="$GITHUB_WORKSPACE/$EVIDENCE"
