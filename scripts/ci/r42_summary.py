@@ -87,14 +87,31 @@ def main(argv: list[str] | None = None) -> int:
     lines = ["", "| check | status | log |", "| --- | --- | --- |"]
     for name in EXPECTED:
         lines.append(f"| {name} | {status[name]} | `{LOG_FOR[name]}` |")
-    if security:
+
+    # security-summary.json is {"summary": {...}, "findings": [...]}. Earlier
+    # versions iterated `security.items()`, which treated the "summary" dict as a
+    # findings list and crashed with `'str' object has no attribute 'get'` as soon
+    # as the first advisory was recorded. Use the findings list, grouped by scope.
+    findings_list = (
+        security.get("findings")
+        if isinstance(security, dict) and isinstance(security.get("findings"), list)
+        else None
+    )
+    if findings_list:
         lines += ["", "### advisories", ""]
-        for scope, findings in security.items():
-            if findings is None:
-                lines.append(f"- {scope}: no report")
+        by_scope: dict[str, list[dict]] = {}
+        for item in findings_list:
+            if not isinstance(item, dict):
                 continue
-            ids = sorted({str(item.get("id")) for item in findings})
-            lines.append(f"- {scope}: {len(findings)} advisories {', '.join(ids)}")
+            scopes = item.get("scopes") or item.get("scope") or "unknown"
+            if isinstance(scopes, list):
+                scope = ",".join(sorted(str(s) for s in scopes))
+            else:
+                scope = str(scopes)
+            by_scope.setdefault(scope, []).append(item)
+        for scope, items in sorted(by_scope.items()):
+            ids = sorted({str(i.get("id")) for i in items if i.get("id")})
+            lines.append(f"- {scope}: {len(items)} advisories {', '.join(ids) if ids else 'n/a'}")
     summary_file = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary_file:
         with open(summary_file, "a", encoding="utf-8") as handle:
