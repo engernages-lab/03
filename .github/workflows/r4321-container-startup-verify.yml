@@ -46,20 +46,6 @@ jobs:
           mkdir -p "$GITHUB_WORKSPACE/$EVIDENCE"
           date -u +%Y-%m-%dT%H:%M:%SZ | tee "$GITHUB_WORKSPACE/$EVIDENCE/started-at.txt"
 
-      - name: Generate throwaway boot credentials
-        id: creds
-        run: |
-          set -euo pipefail
-          # Random, per-run, purpose-made boot credentials so the container can start
-          # in the `production` environment the Dockerfile sets. They are NOT secret
-          # production values: they exist only for this run. They are written to the
-          # runner environment only, never echoed, never put in a log or artefact.
-          {
-            echo "BOOT_SESSION_SECRET=$(openssl rand -hex 32)"
-            echo "BOOT_TOKEN_ENCRYPTION_KEY=$(openssl rand -hex 32)"
-            echo "BOOT_ACCESS_GATE_TOKEN=$(openssl rand -hex 24)"
-          } >> "$GITHUB_ENV"
-
       - name: Build the image (G1)
         id: build
         run: |
@@ -90,6 +76,15 @@ jobs:
           set -uo pipefail
           DIR="$GITHUB_WORKSPACE/$EVIDENCE"
           LOG="$DIR/container-start.log"
+          # R.4.3.2.1.6: generate throwaway credentials as LOCAL step variables (never
+          # $GITHUB_ENV / $GITHUB_OUTPUT) and register each as masked so any stray
+          # output is redacted. They exist only for this run and die with the container.
+          BOOT_SESSION_SECRET=$(openssl rand -hex 32)
+          BOOT_TOKEN_ENCRYPTION_KEY=$(openssl rand -hex 32)
+          BOOT_ACCESS_GATE_TOKEN=$(openssl rand -hex 24)
+          echo "::add-mask::${BOOT_SESSION_SECRET}"
+          echo "::add-mask::${BOOT_TOKEN_ENCRYPTION_KEY}"
+          echo "::add-mask::${BOOT_ACCESS_GATE_TOKEN}"
           # Port 8000 inside, mapped to localhost:18080. No host network, no
           # privileged, no docker socket, no volume, no production data.
           rc=0
@@ -101,6 +96,7 @@ jobs:
               -e "POCKETSCORE_TOKEN_ENCRYPTION_KEY=${BOOT_TOKEN_ENCRYPTION_KEY}" \
               -e "POCKETSCORE_ACCESS_GATE_TOKEN=${BOOT_ACCESS_GATE_TOKEN}" \
               -e "POCKETSCORE_ACCESS_GATE_MODE=token" \
+              -e "POCKETSCORE_ALLOW_PRIVATE_NETWORK_SOURCES=false" \
               "$IMAGE" \
               | tee container-id.txt
             CID=$(cat container-id.txt)
@@ -178,12 +174,18 @@ jobs:
           DIR="$GITHUB_WORKSPACE/$EVIDENCE"
           LOG="$DIR/http-smoke.log"
           rc=0
-          probe() {  # $1 path
+          probe() {  # $1 path -> stdout is a single machine-readable status code only
             local path="$1"
-            local out
-            out=$(curl -sS -o /dev/null -w '%{http_code}' "http://127.0.0.1:${HOST_PORT}${path}" 2>/dev/null || echo "000")
-            printf '%-10s %s\n' "$path" "$out"
-            echo "$out"
+            local code
+            # curl -w '%{http_code}' emits 000 on connection failure; normalise any
+            # empty/unexpected result to 000. Diagnostics go to stderr so they never
+            # pollute the $( ) substitution below.
+            code=$(curl -sS -o /dev/null -w '%{http_code}' "http://127.0.0.1:${HOST_PORT}${path}" 2>/dev/null) \
+              || code="000"
+            code=$(printf '%s' "$code" | head -n 1)
+            [ -n "$code" ] || code="000"
+            printf '%-10s -> %s\n' "$path" "$code" >&2
+            printf '%s' "$code"
           }
           HC=$(probe /health)
           RD=$(probe /ready)
