@@ -1,0 +1,160 @@
+# R.4.3.2.2 - API & frontend SPA integration verification.
+#
+# PURPOSE: prove the single-service container actually serves a working frontend and
+# backend together - API endpoints answer correctly, static assets load, SPA deep
+# links refresh, the SPA and API share one origin, the access gate still protects
+# resources, and the prior container-startup regression stays green.
+#
+# SCOPE: verification only. Railway is never contacted; the throwaway token exists
+# only for this run, lives in a single step's local shell variables, and is masked.
+
+name: R4.3.2.2 api frontend verification
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - ci/r4.3.2.1-container-startup
+    paths:
+      - 'scripts/ci/r4322_api_frontend_verify.sh'
+      - 'scripts/ci/r4322_summary.py'
+      - 'scripts/ci/test_r4322_summary.py'
+      - 'tests/e2e/r4322-frontend-backend.spec.ts'
+      - '.github/workflows/r4322-api-frontend-verify.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: r4322-integration-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  EVIDENCE: r4322-evidence
+  IMAGE: pocketscore-r4322:test
+  CONTAINER: pocketscore-r4322-probe
+  HOST_PORT: "18080"
+
+jobs:
+  verify:
+    name: Verify API and frontend SPA integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out the verification branch
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+
+      - name: Prepare evidence directory
+        run: |
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/$EVIDENCE"
+          date -u +%Y-%m-%dT%H:%M:%SZ | tee "$GITHUB_WORKSPACE/$EVIDENCE/started-at.txt"
+          git rev-parse HEAD | tee "$GITHUB_WORKSPACE/$EVIDENCE/commit-sha.txt"
+
+      - name: Build the image
+        id: build
+        run: |
+          set -uo pipefail
+          DIR="$GITHUB_WORKSPACE/$EVIDENCE"
+          LOG="$DIR/docker-build.log"
+          START=$(date +%s)
+          rc=0
+          docker build -f backend/Dockerfile -t "$IMAGE" . > "$LOG" 2>&1 || rc=$?
+          echo "build_exit=$rc build_seconds=$(( $(date +%s) - START ))" | tee -a "$LOG"
+          tail -25 "$LOG"
+          exit "$rc"
+
+      - name: Setup frontend and Playwright browser
+        if: always() && steps.build.outcome == 'success'
+        run: |
+          set -uo pipefail
+          cd frontend
+          node --version
+          npm --version
+          npm ci --no-audit --no-fund
+          npx playwright install --with-deps chromium
+          npx playwright --version
+
+      - name: Start container and run six gates
+        if: always() && steps.build.outcome == 'success'
+        run: |
+          set -uo pipefail
+          DIR="$GITHUB_WORKSPACE/$EVIDENCE"
+          export PLAYWRIGHT_ENABLED=1
+          # Throwaway credentials: local variables only, masked, never GITHUB_ENV.
+          TOKEN=$(openssl rand -hex 24)
+          SESSION=$(openssl rand -hex 32)
+          ENCKEY=$(openssl rand -hex 32)
+          echo "::add-mask::${TOKEN}"
+          echo "::add-mask::${SESSION}"
+          echo "::add-mask::${ENCKEY}"
+
+          CID=$(docker run -d --name "$CONTAINER" \
+            -p 127.0.0.1:${HOST_PORT}:8000 \
+            -e "POCKETSCORE_SESSION_SECRET=${SESSION}" \
+            -e "POCKETSCORE_TOKEN_ENCRYPTION_KEY=${ENCKEY}" \
+            -e "POCKETSCORE_ACCESS_GATE_TOKEN=${TOKEN}" \
+            -e "POCKETSCORE_ACCESS_GATE_MODE=token" \
+            -e "POCKETSCORE_ALLOW_PRIVATE_NETWORK_SOURCES=false" \
+            "$IMAGE")
+          echo "container_id=$CID"
+
+          # wait up to 90s for healthy
+          DEADLINE=$(( $(date +%s) + 90 ))
+          STATE=""
+          while [ "$(date +%s)" -lt "$DEADLINE" ]; do
+            STATE=$(docker inspect "$CID" --format '{{.State.Health.Status}}' 2>/dev/null || echo "missing")
+            [ "$STATE" = "healthy" ] && break
+            [ "$STATE" = "unhealthy" ] && break
+            sleep 5
+          done
+          echo "health=$STATE"
+
+          # run the six gates against the live container
+          rc=0
+          BASE_URL="127.0.0.1:${HOST_PORT}" TOKEN="$TOKEN" EVIDENCE="$DIR" CONTAINER="$CID" \
+            bash scripts/ci/r4322_api_frontend_verify.sh || rc=$?
+          echo "gates_exit=$rc"
+
+          # whitelisted diagnostics BEFORE cleanup (never full inspect / Config.Env)
+          docker inspect "$CID" --format '{"State":{"Status":{{json .State.Status}},"Running":{{json .State.Running}},"ExitCode":{{json .State.ExitCode}},"Health":{{json .State.Health.Status}}},"NetworkSettings":{"Ports":{{json .NetworkSettings.Ports}}}}' \
+            > "$DIR/final-state.json" 2>/dev/null || true
+          docker logs "$CID" > "$DIR/final-logs.txt" 2>&1 || true
+          docker rm -f "$CONTAINER" > /dev/null 2>&1 || true
+          docker rmi "$IMAGE" > /dev/null 2>&1 || true
+          echo "cleanup_done=$(date -u +%H:%M:%S)" | tee "$DIR/cleanup.txt"
+          exit "$rc"
+
+      - name: Fill missing status files
+        if: always()
+        run: |
+          set -uo pipefail
+          DIR="$GITHUB_WORKSPACE/$EVIDENCE"
+          for name in g1-api-verification g2-static-assets g3-spa-routing g4-frontend-backend g5-access-gate g6-regression; do
+            if [ ! -s "$DIR/$name.status" ]; then
+              echo "fail:not_executed" > "$DIR/$name.status"
+              echo "recorded not_executed for $name"
+            fi
+          done
+          ls -1 "$DIR"/*.status
+
+      - name: Summary unit tests
+        if: always()
+        run: |
+          set -uo pipefail
+          python3 scripts/ci/test_r4322_summary.py
+
+      - name: Summarise the evidence
+        if: always()
+        run: |
+          set -uo pipefail
+          python3 scripts/ci/r4322_summary.py "$GITHUB_WORKSPACE/$EVIDENCE"
+
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: r4322-api-frontend-evidence-${{ github.run_id }}
+          path: r4322-evidence/
+          if-no-files-found: warn
+          retention-days: 30
