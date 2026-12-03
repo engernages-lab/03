@@ -154,8 +154,10 @@ run_g3() {
       echo "$route -> $rc3 $ct"
       [ "$rc3" = "200" ] || { echo "G3 FAIL: $route -> $rc3"; rc=1; }
       echo "$ct" | grep -qi "text/html" || { echo "G3 FAIL: $route content-type $ct"; rc=1; }
-      # must be SPA HTML entry, not API JSON
-      head -c 200 /tmp/g3.html | grep -qi '<!doctype html>|<html|<div id=' || { echo "G3 FAIL: $route not HTML entry"; rc=1; }
+      # must be SPA HTML entry, not API JSON: look for the HTML document markers
+      # (doctype or <html> tag) in the head of the response. -E makes | mean OR
+      # (BRE treats it as a literal).
+      head -c 300 /tmp/g3.html | grep -Eqi '<!doctype html>|<html' || { echo "G3 FAIL: $route not HTML entry"; rc=1; }
     done
   } >> "$log" 2>&1 || rc=1
   if [ "$rc" -eq 0 ]; then gate g3-spa-routing pass; else gate g3-spa-routing fail "see spa-routing.log"; fi
@@ -181,11 +183,20 @@ run_g4() {
     #    not a curl script talking to two endpoints. Needs frontend deps +
     #    chromium (see the workflow's setup step which sets PLAYWRIGHT_ENABLED=1).
     if [ -n "${PLAYWRIGHT_ENABLED:-}" ]; then
-      (
-        cd frontend
+      # playwright.config.ts lives at the repo root and imports @playwright/test,
+      # which npm installs under frontend/node_modules. Set NODE_PATH so the root
+      # config resolves the package; the binary is invoked via npx --prefix (the
+      # working dir stays at the repo root so --config finds playwright.config.ts).
+      export NODE_PATH="$(pwd)/frontend/node_modules${NODE_PATH:+:$NODE_PATH}"
+      if node -e 'require.resolve("@playwright/test")' 2>/dev/null; then
+        echo "G4: @playwright/test resolved via NODE_PATH"
         PSC_BASE_URL="http://${BASE_URL}" POCKETSCORE_ACCESS_GATE_TOKEN="$TOKEN" \
-          npx playwright test r4322-frontend-backend --config ../playwright.config.ts --reporter=list
-      ) || { echo "G4 FAIL: playwright frontend-backend test failed"; rc=1; }
+          npx --prefix frontend playwright test r4322-frontend-backend --config playwright.config.ts --reporter=list \
+          || { echo "G4 FAIL: playwright frontend-backend test failed"; rc=1; }
+      else
+        echo "G4 FAIL: @playwright/test not resolvable via NODE_PATH=$(pwd)/frontend/node_modules"
+        rc=1
+      fi
     else
       # Local fallback only (no browser installed): prove SPA + API share one
       # origin reachability. This is NOT the browser proof required on CI.
