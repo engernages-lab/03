@@ -21,7 +21,7 @@ from app.core.timeutils import utc_iso
 from app.models.audio import AudioAssetRecord
 from app.models.source import TranscriptionJobRecord
 from app.schemas.music_document import new_id
-from app.services import eligibility, library
+from app.services import eligibility, library, ownership
 from app.services.audio import assets as audio_assets
 from app.services.audio import note_extraction
 from app.services.audio.model_manager import model_manager
@@ -39,6 +39,7 @@ def create_job(
     track_id: Optional[str] = None,
     document_id: Optional[str] = None,
     user_confirmed_rights: bool = False,
+    owner_id: Optional[str] = None,
 ) -> TranscriptionJobRecord:
     if asset_id is None and track_id is None:
         raise ValidationAppError(
@@ -68,6 +69,13 @@ def create_job(
         raise NotFoundError(
             f"audio asset {asset_id!r} not found", code="AUDIO_ASSET_NOT_FOUND"
         )
+    # Never let a job be created over someone else's audio (R.4.3 B2).
+    ownership.assert_owned(
+        asset,
+        owner_id,
+        code="AUDIO_ASSET_NOT_FOUND",
+        message=f"audio asset {asset_id!r} not found",
+    )
 
     job = TranscriptionJobRecord(
         id=new_id("job_"),
@@ -77,13 +85,43 @@ def create_job(
         source_kind=source_kind,
         status="queued",
         progress=0,
+        owner_id=owner_id if ownership.enforce() else None,
     )
     session.add(job)
     session.commit()
     return job
 
 
-def get_job(session: Session, job_id: str) -> TranscriptionJobRecord:
+def get_job(session: Session, job_id: str, *, owner_id: Optional[str] = None) -> TranscriptionJobRecord:
+    job = session.get(TranscriptionJobRecord, job_id)
+    if job is None:
+        raise NotFoundError(
+            f"transcription job {job_id!r} not found", code="TRANSCRIPTION_JOB_NOT_FOUND"
+        )
+    return ownership.assert_owned(
+        job,
+        owner_id,
+        code="TRANSCRIPTION_JOB_NOT_FOUND",
+        message=f"transcription job {job_id!r} not found",
+    )
+
+
+def list_jobs(
+    session: Session,
+    limit: int = 50,
+    offset: int = 0,
+    *,
+    owner_id: Optional[str] = None,
+) -> List[TranscriptionJobRecord]:
+    from sqlalchemy import select
+
+    stmt = select(TranscriptionJobRecord).order_by(TranscriptionJobRecord.created_at.desc())
+    stmt = ownership.filter_query(stmt, TranscriptionJobRecord, owner_id)
+    return list(session.execute(stmt.limit(limit).offset(offset)).scalars())
+
+
+def _get_job_unscoped(session: Session, job_id: str) -> TranscriptionJobRecord:
+    """Internal lookup for worker paths that already own the job id."""
     job = session.get(TranscriptionJobRecord, job_id)
     if job is None:
         raise NotFoundError(
@@ -92,22 +130,13 @@ def get_job(session: Session, job_id: str) -> TranscriptionJobRecord:
     return job
 
 
-def list_jobs(session: Session, limit: int = 50, offset: int = 0) -> List[TranscriptionJobRecord]:
-    from sqlalchemy import select
-
-    return list(
-        session.execute(
-            select(TranscriptionJobRecord)
-            .order_by(TranscriptionJobRecord.created_at.desc())
-            .limit(limit)
-            .offset(offset)
-        ).scalars()
-    )
-
-
 def run_job(session: Session, job_id: str) -> TranscriptionJobRecord:
-    """Execute the pipeline synchronously (call from a worker thread)."""
-    job = get_job(session, job_id)
+    """Execute the pipeline synchronously (call from a worker thread).
+
+    This is an internal entry point: the API resolves and authorises the job
+    before calling it, so it deliberately does not re-check ownership here.
+    """
+    job = _get_job_unscoped(session, job_id)
     warnings: List[str] = []
     try:
         job.status = "validating"
@@ -216,7 +245,7 @@ def run_job(session: Session, job_id: str) -> TranscriptionJobRecord:
             filename=asset.filename,
             extra_notes=f"由 {note_extraction.MODEL_NAME} {note_extraction.MODEL_VERSION} 识别",
         )
-        repository.save_document(session, document)
+        repository.save_document(session, document, owner_id=job.owner_id)
 
         job.document_id = document.document_id
         job.events_produced = len(notes)
@@ -268,8 +297,10 @@ def run_job(session: Session, job_id: str) -> TranscriptionJobRecord:
         return job
 
 
-def cancel_job(session: Session, job_id: str) -> TranscriptionJobRecord:
-    job = get_job(session, job_id)
+def cancel_job(
+    session: Session, job_id: str, *, owner_id: Optional[str] = None
+) -> TranscriptionJobRecord:
+    job = get_job(session, job_id, owner_id=owner_id)
     if job.status in ACTIVE_STATUSES:
         job.status = "cancelled"
         job.progress = 100

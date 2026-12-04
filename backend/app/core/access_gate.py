@@ -40,6 +40,12 @@ logger = get_logger(__name__)
 # credentials, and a gated /health would make every deployment look unhealthy.
 EXEMPT_PATHS = frozenset({"/health", "/ready"})
 
+# Login/status sit behind the gate too, but a user must be able to obtain their
+# own session without already holding the shared credential, so these routes are
+# exempt as well. Kept separate from EXEMPT_PATHS so the probe contract stays
+# exactly "the container probes".
+AUTH_EXEMPT_PATHS = frozenset({"/login", "/api/v1/auth/login", "/api/v1/auth/status"})
+
 # Brute-force brake: after this many failures from one address inside the
 # window, further attempts get 429 instead of another credential check.
 MAX_FAILURES = 20
@@ -140,7 +146,7 @@ class AccessGateMiddleware(BaseHTTPMiddleware):
             return await call_next(request)
 
         path = request.url.path
-        if path in EXEMPT_PATHS or request.method == "OPTIONS":
+        if path in EXEMPT_PATHS or path in AUTH_EXEMPT_PATHS or request.method == "OPTIONS":
             # OPTIONS must pass: CORS preflight never carries credentials.
             return await call_next(request)
 

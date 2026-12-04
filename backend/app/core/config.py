@@ -174,10 +174,21 @@ class Settings(BaseSettings):
     allow_private_network_sources: bool = True  # Navidrome/LAN servers
     ffprobe_timeout_seconds: int = 60
 
+    # -- user authentication (R.4.3 B1) -----------------------------------
+    # Real per-user accounts exist now, so the access gate is no longer the only
+    # wall: mode=auto requires an authenticated user in staging/production and
+    # leaves development/test open (the existing suite and a local checkout keep
+    # working). ``off`` is refused in staging/production.
+    auth_mode: str = "auto"  # auto | required | off
+    session_ttl_hours: int = 12
+    # First-run bootstrap: when a hardened environment has no users yet, one
+    # account is created from these values so the operator can log in at all.
+    bootstrap_user: Optional[str] = None
+    bootstrap_password: Optional[str] = None
+
     # -- staging access gate (V1.1-C.2.2) ---------------------------------
-    # The backend has no user accounts until C.5, so a deployed environment must
-    # be behind a shared credential. mode=auto enables the gate for
-    # staging/production and leaves development/test open.
+    # The gate remains as a second wall in front of everything (it also protects
+    # /docs); it is NOT a substitute for per-user authentication.
     access_gate_mode: str = "auto"  # auto | token | basic | off
     access_gate_token: Optional[str] = None
     access_gate_user: Optional[str] = None
@@ -258,6 +269,16 @@ class Settings(BaseSettings):
         """Staging and production must not run on placeholder secrets."""
         return self.is_staging or self.is_production
 
+    @property
+    def authentication_required(self) -> bool:
+        """True when every request must resolve to a real user."""
+        mode = (self.auth_mode or "auto").strip().lower()
+        if mode == "required":
+            return True
+        if mode == "off":
+            return False
+        return self.requires_hardened_secrets
+
     def validate_hardened_secrets(self) -> list[str]:
         """Return the configuration problems that must block a hardened boot.
 
@@ -299,23 +320,33 @@ class Settings(BaseSettings):
             problems.append(
                 "POCKETSCORE_ALLOW_PRIVATE_NETWORK_SOURCES must be false outside a trusted LAN"
             )
-        mode = (self.access_gate_mode or "auto").strip().lower()
-        if mode not in {"auto", "token", "basic", "off"}:
+        gate_mode = (self.access_gate_mode or "auto").strip().lower()
+        if gate_mode not in {"auto", "token", "basic", "off"}:
             problems.append("POCKETSCORE_ACCESS_GATE_MODE must be one of auto|token|basic|off")
-        if mode == "off":
+        auth_mode = (self.auth_mode or "auto").strip().lower()
+        if auth_mode not in {"auto", "required", "off"}:
+            problems.append("POCKETSCORE_AUTH_MODE must be one of auto|required|off")
+        elif auth_mode == "off":
             problems.append(
-                "POCKETSCORE_ACCESS_GATE_MODE=off is not allowed in staging/production: this API "
-                "has no user authentication yet and must not be exposed unauthenticated"
+                "POCKETSCORE_AUTH_MODE=off is not allowed in staging/production: user resources "
+                "must be attributable to an authenticated owner"
             )
-        elif mode == "token" and not self.access_gate_token:
+        if self.session_ttl_hours <= 0:
+            problems.append("POCKETSCORE_SESSION_TTL_HOURS must be positive")
+        if gate_mode == "off":
+            problems.append(
+                "POCKETSCORE_ACCESS_GATE_MODE=off is not allowed in staging/production: the "
+                "credential wall must stay in front of the API"
+            )
+        elif gate_mode == "token" and not self.access_gate_token:
             problems.append("POCKETSCORE_ACCESS_GATE_TOKEN is required when the gate mode is token")
-        elif mode == "basic":
+        elif gate_mode == "basic":
             if not (self.access_gate_user and self.access_gate_password):
                 problems.append(
                     "POCKETSCORE_ACCESS_GATE_USER and POCKETSCORE_ACCESS_GATE_PASSWORD are both "
                     "required when the gate mode is basic"
                 )
-        elif mode == "auto" and not (
+        elif gate_mode == "auto" and not (
             self.access_gate_token or (self.access_gate_user and self.access_gate_password)
         ):
             problems.append(

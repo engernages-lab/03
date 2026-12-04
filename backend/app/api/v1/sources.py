@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, Query, Response, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
+from app.api.deps import current_owner_id
 from app.core.db import get_db
 from app.core.errors import ValidationAppError
 from app.core.timeutils import as_utc
@@ -90,12 +91,16 @@ def list_providers() -> Dict[str, Any]:
 
 
 @router.get("", response_model=List[SourceOut])
-def list_sources(db: Session = Depends(get_db)) -> List[SourceOut]:
-    return [_source_out(db, record) for record in library.list_sources(db)]
+def list_sources(db: Session = Depends(get_db),
+    owner_id: Optional[str] = Depends(current_owner_id),
+) -> List[SourceOut]:
+    return [_source_out(db, record) for record in library.list_sources(db, owner_id=owner_id)]
 
 
 @router.post("", response_model=SourceOut, status_code=status.HTTP_201_CREATED)
-def create_source(payload: SourceCreateRequest, db: Session = Depends(get_db)) -> SourceOut:
+def create_source(payload: SourceCreateRequest, db: Session = Depends(get_db),
+    owner_id: Optional[str] = Depends(current_owner_id),
+) -> SourceOut:
     provider = payload.provider
     if provider not in USER_CREATABLE:
         raise ValidationAppError(
@@ -143,23 +148,29 @@ def create_source(payload: SourceCreateRequest, db: Session = Depends(get_db)) -
 
 
 @router.get("/{source_id}", response_model=SourceOut)
-def get_source(source_id: str, db: Session = Depends(get_db)) -> SourceOut:
-    return _source_out(db, library.get_source(db, source_id))
+def get_source(source_id: str, db: Session = Depends(get_db),
+    owner_id: Optional[str] = Depends(current_owner_id),
+) -> SourceOut:
+    return _source_out(db, library.get_source(db, source_id, owner_id=owner_id))
 
 
 @router.delete("/{source_id}", status_code=status.HTTP_204_NO_CONTENT, response_class=Response)
-def delete_source(source_id: str, db: Session = Depends(get_db)) -> Response:
+def delete_source(source_id: str, db: Session = Depends(get_db),
+    owner_id: Optional[str] = Depends(current_owner_id),
+) -> Response:
     if source_id == library.LOCAL_SOURCE_ID:
         raise ValidationAppError(
             "the local source cannot be deleted", code="SOURCE_READONLY", status_code=403
         )
-    library.delete_source(db, source_id)
+    library.delete_source(db, source_id, owner_id=owner_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.post("/{source_id}/test")
-async def test_connection(source_id: str, db: Session = Depends(get_db)) -> Dict[str, Any]:
-    record = library.get_source(db, source_id)
+async def test_connection(source_id: str, db: Session = Depends(get_db),
+    owner_id: Optional[str] = Depends(current_owner_id),
+) -> Dict[str, Any]:
+    record = library.get_source(db, source_id, owner_id=owner_id)
     adapter = registry.build_adapter(record, session=db)
     result: ConnectionResult = await adapter.test_connection()
 
@@ -186,9 +197,11 @@ async def test_connection(source_id: str, db: Session = Depends(get_db)) -> Dict
 
 
 @router.post("/{source_id}/sync")
-async def sync_source(source_id: str, db: Session = Depends(get_db)) -> Dict[str, Any]:
+async def sync_source(source_id: str, db: Session = Depends(get_db),
+    owner_id: Optional[str] = Depends(current_owner_id),
+) -> Dict[str, Any]:
     """Pull the provider library into the unified index."""
-    record = library.get_source(db, source_id)
+    record = library.get_source(db, source_id, owner_id=owner_id)
     adapter = registry.build_adapter(record, session=db)
 
     connection = await adapter.test_connection()
@@ -218,7 +231,9 @@ async def sync_source(source_id: str, db: Session = Depends(get_db)) -> Dict[str
 
 
 @router.get("/{source_id}/permissions")
-def get_permissions(source_id: str, db: Session = Depends(get_db)) -> Dict[str, Any]:
+def get_permissions(source_id: str, db: Session = Depends(get_db),
+    owner_id: Optional[str] = Depends(current_owner_id),
+) -> Dict[str, Any]:
     record = library.get_permissions(db, source_id)
     return {
         "source_id": source_id,
@@ -232,14 +247,16 @@ def get_permissions(source_id: str, db: Session = Depends(get_db)) -> Dict[str, 
 
 
 @router.get("/{source_id}/apple/developer-token")
-def apple_developer_token(source_id: str, db: Session = Depends(get_db)) -> Dict[str, Any]:
+def apple_developer_token(source_id: str, db: Session = Depends(get_db),
+    owner_id: Optional[str] = Depends(current_owner_id),
+) -> Dict[str, Any]:
     """Mint the ES256 developer token MusicKit needs (Apple Music only).
 
     The token itself is short-lived (24h) and only grants access to the Apple
     Music catalog API for this app; the user's own authorisation still comes
     from MusicKit in the browser.
     """
-    record = library.get_source(db, source_id)
+    record = library.get_source(db, source_id, owner_id=owner_id)
     if record.provider != "apple_music":
         raise ValidationAppError(
             "this endpoint only serves Apple Music sources", code="PROVIDER_MISMATCH"
@@ -256,9 +273,10 @@ def apple_developer_token(source_id: str, db: Session = Depends(get_db)) -> Dict
 
 @router.get("/{source_id}/spotify/authorize-url")
 def spotify_authorize_url(
-    source_id: str, state: Optional[str] = Query(default=None), db: Session = Depends(get_db)
+    source_id: str, state: Optional[str] = Query(default=None), db: Session = Depends(get_db),
+    owner_id: Optional[str] = Depends(current_owner_id),
 ) -> Dict[str, Any]:
-    record = library.get_source(db, source_id)
+    record = library.get_source(db, source_id, owner_id=owner_id)
     if record.provider != "spotify":
         raise ValidationAppError(
             "this endpoint only serves Spotify sources", code="PROVIDER_MISMATCH"
@@ -277,9 +295,10 @@ def spotify_authorize_url(
 
 @router.put("/{source_id}/permissions")
 def update_permissions(
-    source_id: str, payload: PermissionsUpdate, db: Session = Depends(get_db)
+    source_id: str, payload: PermissionsUpdate, db: Session = Depends(get_db),
+    owner_id: Optional[str] = Depends(current_owner_id),
 ) -> Dict[str, Any]:
-    library.get_source(db, source_id)
+    library.get_source(db, source_id, owner_id=owner_id)
     record = library.update_permissions(
         db,
         source_id,

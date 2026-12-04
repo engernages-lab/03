@@ -14,6 +14,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
+from app.api.deps import current_owner_id
 from app.core.config import get_settings
 from app.core.db import get_db
 from app.core.errors import PayloadTooLargeError, ValidationAppError
@@ -77,6 +78,7 @@ async def upload_audio(
     title: Optional[str] = Query(default=None),
     artist: Optional[str] = Query(default=None),
     db: Session = Depends(get_db),
+    owner_id: Optional[str] = Depends(current_owner_id),
 ) -> AudioAssetOut:
     """Stream the upload to disk with a running size cap (never a 200 MB buffer)."""
     settings = get_settings()
@@ -113,7 +115,7 @@ async def upload_audio(
         if written == 0:
             raise ValidationAppError("uploaded file is empty", code="AUDIO_PROBE_FAILED")
         record, _created = assets.ingest_audio_from_path(
-            db, tmp_path, filename, title=title, artist=artist
+            db, tmp_path, filename, title=title, artist=artist, owner_id=owner_id
         )
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)
@@ -154,19 +156,30 @@ def list_assets(
     offset: int = Query(default=0, ge=0),
     q: Optional[str] = Query(default=None, max_length=120),
     db: Session = Depends(get_db),
+    owner_id: Optional[str] = Depends(current_owner_id),
 ) -> Page[AudioAssetOut]:
-    rows, total = assets.list_assets(db, limit=limit, offset=offset, query=q)
+    rows, total = assets.list_assets(
+        db, limit=limit, offset=offset, query=q, owner_id=owner_id
+    )
     return Page(items=[to_out(r) for r in rows], total=total, limit=limit, offset=offset)
 
 
 @router.get("/assets/{asset_id}", response_model=AudioAssetOut)
-def get_asset(asset_id: str, db: Session = Depends(get_db)) -> AudioAssetOut:
-    return to_out(assets.get_asset(db, asset_id))
+def get_asset(
+    asset_id: str,
+    db: Session = Depends(get_db),
+    owner_id: Optional[str] = Depends(current_owner_id),
+) -> AudioAssetOut:
+    return to_out(assets.get_asset(db, asset_id, owner_id=owner_id))
 
 
 @router.delete("/assets/{asset_id}", status_code=status.HTTP_204_NO_CONTENT, response_class=Response)
-def delete_asset(asset_id: str, db: Session = Depends(get_db)) -> Response:
-    assets.delete_asset(db, asset_id)
+def delete_asset(
+    asset_id: str,
+    db: Session = Depends(get_db),
+    owner_id: Optional[str] = Depends(current_owner_id),
+) -> Response:
+    assets.delete_asset(db, asset_id, owner_id=owner_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -175,8 +188,9 @@ def waveform(
     asset_id: str,
     buckets: int = Query(default=600, ge=50, le=4000),
     db: Session = Depends(get_db),
+    owner_id: Optional[str] = Depends(current_owner_id),
 ) -> Dict[str, Any]:
-    record = assets.get_asset(db, asset_id)
+    record = assets.get_asset(db, asset_id, owner_id=owner_id)
     peaks = assets.asset_waveform(record, buckets=buckets)
     return {
         "asset_id": asset_id,
@@ -187,8 +201,12 @@ def waveform(
 
 
 @router.post("/assets/{asset_id}/analyze")
-def analyze(asset_id: str, db: Session = Depends(get_db)) -> Dict[str, Any]:
-    record = assets.get_asset(db, asset_id)
+def analyze(
+    asset_id: str,
+    db: Session = Depends(get_db),
+    owner_id: Optional[str] = Depends(current_owner_id),
+) -> Dict[str, Any]:
+    record = assets.get_asset(db, asset_id, owner_id=owner_id)
     result = assets.asset_analysis(record)
     record.analysis_json = json.dumps(result, ensure_ascii=False)
     db.add(record)
@@ -201,8 +219,13 @@ def analyze(asset_id: str, db: Session = Depends(get_db)) -> Dict[str, Any]:
 
 
 @router.get("/assets/{asset_id}/stream")
-def stream(asset_id: str, request: Request, db: Session = Depends(get_db)) -> Response:
-    record = assets.get_asset(db, asset_id)
+def stream(
+    asset_id: str,
+    request: Request,
+    db: Session = Depends(get_db),
+    owner_id: Optional[str] = Depends(current_owner_id),
+) -> Response:
+    record = assets.get_asset(db, asset_id, owner_id=owner_id)
     path = assets.absolute_path(record)
     if not path.exists():
         raise ValidationAppError(

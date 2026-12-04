@@ -31,6 +31,7 @@ from app.models.source import (
     UnifiedTrackRecord,
 )
 from app.schemas.music_document import new_id
+from app.services import ownership
 from app.services.sources.base import TrackDTO
 
 logger = get_logger("pocketscore.library")
@@ -113,15 +114,30 @@ def ensure_local_source(session: Session) -> MusicSourceRecord:
         return existing
 
 
-def list_sources(session: Session) -> List[MusicSourceRecord]:
+def list_sources(
+    session: Session, *, owner_id: Optional[str] = None
+) -> List[MusicSourceRecord]:
     ensure_local_source(session)
-    return list(session.execute(select(MusicSourceRecord).order_by(MusicSourceRecord.created_at)).scalars())
+    stmt = select(MusicSourceRecord).order_by(MusicSourceRecord.created_at)
+    stmt = ownership.filter_query(stmt, MusicSourceRecord, owner_id)
+    return list(session.execute(stmt).scalars())
 
 
-def get_source(session: Session, source_id: str) -> MusicSourceRecord:
+def get_source(
+    session: Session, source_id: str, *, owner_id: Optional[str] = None
+) -> MusicSourceRecord:
     record = session.get(MusicSourceRecord, source_id)
     if record is None:
         raise NotFoundError(f"music source {source_id!r} not found", code="SOURCE_NOT_FOUND")
+    # The built-in local source is shared infrastructure, never user-owned.
+    if source_id != LOCAL_SOURCE_ID:
+        ownership.assert_owned(
+            record,
+            owner_id,
+            code="SOURCE_NOT_FOUND",
+            message=f"music source {source_id!r} not found",
+        )
+    return record
     return record
 
 
@@ -153,8 +169,10 @@ def create_source(
     return record
 
 
-def delete_source(session: Session, source_id: str) -> None:
-    record = get_source(session, source_id)
+def delete_source(
+    session: Session, source_id: str, *, owner_id: Optional[str] = None
+) -> None:
+    record = get_source(session, source_id, owner_id=owner_id)
     session.delete(record)
     session.commit()
 

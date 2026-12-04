@@ -19,6 +19,7 @@ from app.core.logging import get_logger
 from app.core.paths import ensure_within, safe_resolve_storage_path, sanitize_upload_filename
 from app.models.audio import AudioAssetRecord
 from app.schemas.music_document import new_id
+from app.services import ownership
 from app.services.audio.probe import (
     MIME_TYPES,
     analyse,
@@ -143,6 +144,7 @@ def ingest_audio(
     source_id: Optional[str] = None,
     title: Optional[str] = None,
     artist: Optional[str] = None,
+    owner_id: Optional[str] = None,
 ) -> Tuple[AudioAssetRecord, bool]:
     """Store an uploaded audio file that is already in memory.
 
@@ -162,9 +164,7 @@ def ingest_audio(
         )
 
     checksum = _sha256(data)
-    existing = session.execute(
-        select(AudioAssetRecord).where(AudioAssetRecord.checksum_sha256 == checksum)
-    ).scalars().first()
+    existing = _find_owned_by_checksum(session, checksum, owner_id)
     if existing is not None:
         logger.info("audio asset deduplicated by checksum (%s)", checksum[:12])
         return existing, False
@@ -183,7 +183,22 @@ def ingest_audio(
         source_id=source_id,
         title=title,
         artist=artist,
+        owner_id=owner_id,
     )
+
+
+def _find_owned_by_checksum(
+    session: Session, checksum: str, owner_id: Optional[str]
+) -> Optional[AudioAssetRecord]:
+    """Content-addressed dedup, scoped to the caller.
+
+    Reusing another user's row would hand them this upload's id (and its
+    metadata) as a "deduplicated" result, so the lookup is owner-scoped whenever
+    ownership is enforced. The bytes on disk are still shared by content hash.
+    """
+    stmt = select(AudioAssetRecord).where(AudioAssetRecord.checksum_sha256 == checksum)
+    stmt = ownership.filter_query(stmt, AudioAssetRecord, owner_id)
+    return session.execute(stmt).scalars().first()
 
 
 def ingest_audio_from_path(
@@ -194,6 +209,7 @@ def ingest_audio_from_path(
     source_id: Optional[str] = None,
     title: Optional[str] = None,
     artist: Optional[str] = None,
+    owner_id: Optional[str] = None,
 ) -> Tuple[AudioAssetRecord, bool]:
     """Store an audio file that is already on disk (streamed upload path).
 
@@ -218,9 +234,7 @@ def ingest_audio_from_path(
         )
 
     checksum = _sha256_file(source_path)
-    existing = session.execute(
-        select(AudioAssetRecord).where(AudioAssetRecord.checksum_sha256 == checksum)
-    ).scalars().first()
+    existing = _find_owned_by_checksum(session, checksum, owner_id)
     if existing is not None:
         logger.info("audio asset deduplicated by checksum (%s)", checksum[:12])
         return existing, False
@@ -243,6 +257,7 @@ def ingest_audio_from_path(
         source_id=source_id,
         title=title,
         artist=artist,
+        owner_id=owner_id,
     )
 
 
@@ -257,6 +272,7 @@ def _finalise_asset(
     source_id: Optional[str],
     title: Optional[str],
     artist: Optional[str],
+    owner_id: Optional[str] = None,
 ) -> Tuple[AudioAssetRecord, bool]:
     """Probe, validate and register an audio file already in the store."""
     settings = get_settings()
@@ -299,6 +315,7 @@ def _finalise_asset(
         source_id=source_id,
         analysis_json=json.dumps(probe.as_dict(), ensure_ascii=False),
     )
+    record.owner_id = owner_id if ownership.enforce() else None
     session.add(record)
     session.commit()
     return record, True
@@ -318,22 +335,34 @@ def absolute_path(record: AudioAssetRecord) -> Path:
     )
 
 
-def get_asset(session: Session, asset_id: str) -> AudioAssetRecord:
+def get_asset(
+    session: Session, asset_id: str, *, owner_id: Optional[str] = None
+) -> AudioAssetRecord:
     record = session.get(AudioAssetRecord, asset_id)
     if record is None:
         raise NotFoundError(
             f"audio asset {asset_id!r} not found", code="AUDIO_ASSET_NOT_FOUND"
         )
-    return record
+    # A different owner must look exactly like a missing asset (R.4.3 B2).
+    return ownership.assert_owned(
+        record, owner_id, code="AUDIO_ASSET_NOT_FOUND", message=f"audio asset {asset_id!r} not found"
+    )
 
 
 def list_assets(
-    session: Session, *, limit: int = 50, offset: int = 0, query: Optional[str] = None
+    session: Session,
+    *,
+    limit: int = 50,
+    offset: int = 0,
+    query: Optional[str] = None,
+    owner_id: Optional[str] = None,
 ) -> Tuple[List[AudioAssetRecord], int]:
     from sqlalchemy import func
 
     stmt = select(AudioAssetRecord)
     count_stmt = select(func.count()).select_from(AudioAssetRecord)
+    stmt = ownership.filter_query(stmt, AudioAssetRecord, owner_id)
+    count_stmt = ownership.filter_query(count_stmt, AudioAssetRecord, owner_id)
     if query:
         like = f"%{query.strip()}%"
         condition = AudioAssetRecord.filename.ilike(like) | AudioAssetRecord.title.ilike(like)
@@ -345,8 +374,8 @@ def list_assets(
     return rows, total
 
 
-def delete_asset(session: Session, asset_id: str) -> None:
-    record = get_asset(session, asset_id)
+def delete_asset(session: Session, asset_id: str, *, owner_id: Optional[str] = None) -> None:
+    record = get_asset(session, asset_id, owner_id=owner_id)
     # Resolve before the row disappears: a tampered stored_path must raise here
     # rather than after the database row is already gone.
     path = ensure_within(get_settings().storage_path, absolute_path(record))

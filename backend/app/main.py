@@ -212,12 +212,96 @@ def create_app() -> FastAPI:
             }
         return JSONResponse(payload, status_code=200 if payload.get("ready") else 503)
 
-    # Uploaded audio and extracted artwork are served read-only under /static so
-    # the browser can stream them with Range requests.
+    # Browser login page (R.4.3 B1). The SPA ships no login UI, and a personal
+    # trial happens in a browser, so the backend renders a minimal form. It is
+    # exempt from the access gate (like the login API) and issues the same
+    # session cookie, so the SPA works as soon as the operator signs in.
+    from fastapi.responses import HTMLResponse, RedirectResponse
+
+    def _render_login(error: str = "", status_code: int = 200) -> HTMLResponse:
+        import html as html_escape
+
+        message = (
+            f'<p class="err">{html_escape.escape(error)}</p>' if error else ""
+        )
+        page = f"""<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>登录 · {html_escape.escape(settings.app_name)}</title>
+<style>
+ body{{margin:0;min-height:100vh;display:grid;place-items:center;background:#0f1216;
+      color:#e8eef5;font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}}
+ .card{{width:min(92vw,360px);background:#161b22;border:1px solid #232b36;border-radius:14px;
+        padding:28px 24px;box-shadow:0 10px 40px rgba(0,0,0,.45)}}
+ h1{{margin:0 0 4px;font-size:18px}} .sub{{margin:0 0 20px;color:#8b98a8;font-size:13px}}
+ label{{display:block;font-size:13px;color:#a9b6c6;margin:14px 0 6px}}
+ input{{width:100%;box-sizing:border-box;padding:10px 12px;border-radius:9px;
+        border:1px solid #2b3542;background:#0f1216;color:#e8eef5;font-size:15px}}
+ input:focus{{outline:2px solid #3ddc97;border-color:transparent}}
+ button{{width:100%;margin-top:20px;padding:11px;border:0;border-radius:9px;
+         background:#3ddc97;color:#062215;font-weight:600;font-size:15px;cursor:pointer}}
+ .err{{background:#3a1d22;border:1px solid #7a2b36;color:#ffb3bd;padding:9px 11px;
+       border-radius:8px;font-size:13px;margin:0 0 6px}}
+</style></head>
+<body><form class="card" method="post" action="/login">
+ <h1>{html_escape.escape(settings.app_name)}</h1>
+ <p class="sub">请使用你的账户登录后继续</p>
+ {message}
+ <label for="username">用户名</label>
+ <input id="username" name="username" autocomplete="username" required autofocus>
+ <label for="password">密码</label>
+ <input id="password" name="password" type="password" autocomplete="current-password" required>
+ <button type="submit">登录</button>
+</form></body></html>"""
+        return HTMLResponse(page, status_code=status_code)
+
+    @app.get("/login", include_in_schema=False)
+    def login_page():
+        if not settings.authentication_required:
+            return RedirectResponse("/", status_code=303)
+        return _render_login()
+
+    @app.post("/login", include_in_schema=False)
+    async def login_submit(request: Request):
+        from urllib.parse import parse_qs
+
+        from app.core import auth as auth_core
+        from app.core.db import session_scope
+
+        body = (await request.body()).decode("utf-8", "replace")
+        fields = {key: values[0] for key, values in parse_qs(body).items() if values}
+        username = fields.get("username", "")
+        password = fields.get("password", "")
+
+        with session_scope() as session:
+            user = auth_core.authenticate(session, username, password)
+            if user is None:
+                # One message for unknown user / wrong password / disabled.
+                return _render_login("用户名或密码错误", status_code=401)
+            token, _record = auth_core.start_session(session, user)
+
+        response = RedirectResponse("/", status_code=303)
+        response.set_cookie(
+            auth_core.SESSION_COOKIE,
+            token,
+            httponly=True,
+            samesite="lax",
+            secure=settings.requires_hardened_secrets,
+            max_age=int(auth_core.session_ttl().total_seconds()),
+            path="/",
+        )
+        logger.info("user %s signed in via /login", user.username)
+        return response
+
+    # Only derived artwork is a static, public-display asset. Uploaded audio,
+    # MIDI and exports are private user files and must never be mounted as a
+    # directory: they are served through the authenticated /api/v1 endpoints
+    # with path-safety checks instead (R.4.3 B3). Mounting this narrower branch
+    # means /static can no longer reach the storage root at all.
     from fastapi.staticfiles import StaticFiles
 
     settings.ensure_directories()
-    app.mount("/static", StaticFiles(directory=str(settings.storage_path)), name="static")
+    app.mount("/static/artwork", StaticFiles(directory=str(settings.artwork_path)), name="artwork")
 
     # Optional: serve the built SPA from the same origin (single-service deploy).
     # Disabled under test so API 404 behaviour stays observable.
@@ -232,7 +316,7 @@ def create_app() -> FastAPI:
 
         @app.get("/{full_path:path}", include_in_schema=False)
         def spa(full_path: str):  # pragma: no cover - static hosting
-            if full_path.startswith(("api/", "static/", "assets/", "docs", "openapi.json", "redoc", "health", "ready")):
+            if full_path.startswith(("api/", "static/", "assets/", "docs", "openapi.json", "redoc", "health", "ready", "login")):
                 raise StarletteHTTPException(status_code=404, detail="Not Found")
             candidate = (dist / full_path).resolve()
             if full_path and dist in candidate.parents and candidate.is_file():
@@ -266,6 +350,35 @@ def create_app() -> FastAPI:
             for problem in problems:
                 logger.error("configuration error: %s", problem)
             raise RuntimeError("refusing to start with insecure configuration: " + "; ".join(problems))
+
+        # First-run bootstrap: a hardened deployment has no way to create its
+        # first account (there is no public sign-up), so one is provisioned from
+        # POCKETSCORE_BOOTSTRAP_USER/PASSWORD when that user does not exist yet.
+        # The variables can then be removed from the service.
+        if settings.authentication_required and settings.bootstrap_user and settings.bootstrap_password:
+            from app.core import auth as auth_core
+            from app.core.db import session_scope
+
+            try:
+                with session_scope() as session:
+                    existing = auth_core.get_user_by_username(session, settings.bootstrap_user)
+                    if existing is None:
+                        auth_core.create_user(
+                            session,
+                            settings.bootstrap_user,
+                            settings.bootstrap_password,
+                            display_name=settings.bootstrap_user,
+                            is_admin=True,
+                        )
+                        logger.warning(
+                            "bootstrap account %r created: remove POCKETSCORE_BOOTSTRAP_PASSWORD "
+                            "from the service variables",
+                            settings.bootstrap_user,
+                        )
+                    else:
+                        logger.info("bootstrap account %r already exists", settings.bootstrap_user)
+            except ValueError as exc:
+                logger.error("bootstrap account not created: %s", exc)
 
         logger.info("access gate: %s", _gate.describe())
 

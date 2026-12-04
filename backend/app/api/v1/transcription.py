@@ -9,6 +9,7 @@ from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from app.api.deps import current_owner_id
 from app.core.config import get_settings
 from app.core.db import get_db, get_session_factory
 from app.core.errors import AppError, InferenceTimeoutError, ServiceBusyError
@@ -78,16 +79,23 @@ async def upload_and_transcribe(
     artist: Optional[str] = Query(default=None),
     confirm_rights: bool = Query(default=True),
     db: Session = Depends(get_db),
+    owner_id: Optional[str] = Depends(current_owner_id),
 ) -> Dict[str, Any]:
     """Upload audio and start a transcription job in one call."""
     data = await file.read()
     record, _created = assets.ingest_audio(
-        db, data, file.filename or "upload.bin", title=title, artist=artist
+        db,
+        data,
+        file.filename or "upload.bin",
+        title=title,
+        artist=artist,
+        owner_id=owner_id,
     )
     job = transcription.create_job(
         db,
         asset_id=record.id,
         user_confirmed_rights=confirm_rights,
+        owner_id=owner_id,
     )
     job_id = job.id
     background.add_task(
@@ -114,9 +122,13 @@ async def _run_async_wrapper(job_id: str) -> None:
 
 
 @router.get("/jobs/{job_id}/result")
-def job_result(job_id: str, db: Session = Depends(get_db)) -> Dict[str, Any]:
+def job_result(
+    job_id: str,
+    db: Session = Depends(get_db),
+    owner_id: Optional[str] = Depends(current_owner_id),
+) -> Dict[str, Any]:
     """Return the MusicDocument produced by a finished job."""
-    job = transcription.get_job(db, job_id)
+    job = transcription.get_job(db, job_id, owner_id=owner_id)
     if job.status != "completed":
         raise AppError(
             "该作业尚未完成，没有可返回的谱面",
@@ -130,7 +142,7 @@ def job_result(job_id: str, db: Session = Depends(get_db)) -> Dict[str, Any]:
             code="TRANSCRIPTION_NO_DOCUMENT",
             status_code=409,
         )
-    document = repository.load_document(db, job.document_id)
+    document = repository.load_document(db, job.document_id, owner_id=owner_id)
     return {
         "job_id": job.id,
         "document": document_to_dict(document),
@@ -153,6 +165,7 @@ def create_job(
     payload: JobCreateRequest,
     background: BackgroundTasks,
     db: Session = Depends(get_db),
+    owner_id: Optional[str] = Depends(current_owner_id),
 ) -> Dict[str, Any]:
     job = transcription.create_job(
         db,
@@ -160,6 +173,7 @@ def create_job(
         track_id=payload.track_id,
         document_id=payload.document_id,
         user_confirmed_rights=payload.confirm_rights,
+        owner_id=owner_id,
     )
     job_id = job.id
 
@@ -185,20 +199,31 @@ def list_jobs(
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
+    owner_id: Optional[str] = Depends(current_owner_id),
 ) -> Dict[str, Any]:
-    jobs = transcription.list_jobs(db, limit=limit, offset=offset)
+    jobs = transcription.list_jobs(db, limit=limit, offset=offset, owner_id=owner_id)
     return {"items": [transcription.job_to_dict(job) for job in jobs], "total": len(jobs)}
 
 
 @router.get("/jobs/{job_id}")
-def get_job(job_id: str, db: Session = Depends(get_db)) -> Dict[str, Any]:
-    return transcription.job_to_dict(transcription.get_job(db, job_id))
+def get_job(
+    job_id: str,
+    db: Session = Depends(get_db),
+    owner_id: Optional[str] = Depends(current_owner_id),
+) -> Dict[str, Any]:
+    return transcription.job_to_dict(
+        transcription.get_job(db, job_id, owner_id=owner_id)
+    )
 
 
 @router.post("/jobs/{job_id}/run")
-def run_job(job_id: str, db: Session = Depends(get_db)) -> Dict[str, Any]:
+def run_job(
+    job_id: str,
+    db: Session = Depends(get_db),
+    owner_id: Optional[str] = Depends(current_owner_id),
+) -> Dict[str, Any]:
     """Run synchronously - useful for tests and for retrying a failed job."""
-    transcription.get_job(db, job_id)
+    transcription.get_job(db, job_id, owner_id=owner_id)
     job = transcription.run_job(db, job_id)
     _raise_if_capacity_error(job)
     return transcription.job_to_dict(job)
@@ -219,5 +244,11 @@ def _raise_if_capacity_error(job) -> None:
 
 
 @router.post("/jobs/{job_id}/cancel")
-def cancel_job(job_id: str, db: Session = Depends(get_db)) -> Dict[str, Any]:
-    return transcription.job_to_dict(transcription.cancel_job(db, job_id))
+def cancel_job(
+    job_id: str,
+    db: Session = Depends(get_db),
+    owner_id: Optional[str] = Depends(current_owner_id),
+) -> Dict[str, Any]:
+    return transcription.job_to_dict(
+        transcription.cancel_job(db, job_id, owner_id=owner_id)
+    )

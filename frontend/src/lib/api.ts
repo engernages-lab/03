@@ -90,6 +90,27 @@ export function buildUrl(path: string, query?: Query): string {
   return url.toString();
 }
 
+/** Endpoints that must never trigger the unauthenticated redirect. */
+const AUTH_EXEMPT_PATHS = ["/auth/login", "/auth/logout", "/auth/status", "/auth/me"];
+
+let redirectingToLogin = false;
+
+/**
+ * Send the browser to the server-rendered login page.
+ *
+ * The guard matters: several components request in parallel, so one expired
+ * session produces many 401s. Without it the page would fire a burst of
+ * navigations; with it exactly one happens and the rest are dropped.
+ */
+function redirectToLogin(): void {
+  if (typeof window === "undefined" || redirectingToLogin) return;
+  const here = window.location.pathname + window.location.search;
+  if (here.startsWith("/login")) return;
+  redirectingToLogin = true;
+  const next = encodeURIComponent(here);
+  window.location.assign(`/login?next=${next}`);
+}
+
 async function parseError(response: Response): Promise<ApiError> {
   let payload: ApiErrorPayload = { code: `HTTP_${response.status}`, message: response.statusText };
   try {
@@ -120,7 +141,16 @@ async function request<T>(path: string, init: RequestInit = {}, query?: Query): 
       details: { cause: String(cause) },
     });
   }
-  if (!response.ok) throw await parseError(response);
+  if (!response.ok) {
+    // 401 means "not signed in" (or the session expired): the honest response is
+    // to go to the login page. 403 means "signed in but not allowed for this
+    // resource" - redirecting there would be a wrong and confusing loop, so it
+    // stays a normal error for the caller to render.
+    if (response.status === 401 && !AUTH_EXEMPT_PATHS.some((p) => path.startsWith(p))) {
+      redirectToLogin();
+    }
+    throw await parseError(response);
+  }
   if (response.status === 204) return undefined as T;
   const text = await response.text();
   return (text ? JSON.parse(text) : undefined) as T;
