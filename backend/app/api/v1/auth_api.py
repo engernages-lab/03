@@ -13,7 +13,7 @@ from fastapi import APIRouter, Depends, Request, Response, status
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from app.api.deps import bearer_token, current_user_optional
+from app.api.deps import bearer_token, current_user_optional, session_tokens
 from app.core import auth
 from app.core.config import get_settings
 from app.core.db import get_db
@@ -79,8 +79,10 @@ def login(
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT, response_class=Response)
 def logout(request: Request, response: Response, db: Session = Depends(get_db)) -> Response:
-    token = bearer_token(request)
-    auth.revoke_session(db, token) if token else None
+    # Revoke every credential that could be a session: a client may hold both a
+    # cookie and a bearer token, and neither should survive its own logout.
+    for token in session_tokens(request):
+        auth.revoke_session(db, token)
     response.delete_cookie(auth.SESSION_COOKIE, path="/")
     response.status_code = status.HTTP_204_NO_CONTENT
     return response

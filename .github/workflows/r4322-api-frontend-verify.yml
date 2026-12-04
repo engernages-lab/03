@@ -85,6 +85,13 @@ jobs:
           TOKEN=$(openssl rand -hex 24)
           SESSION=$(openssl rand -hex 32)
           ENCKEY=$(openssl rand -hex 32)
+          # Per-user authentication: one throwaway account for the gates.
+          VERIFY_USER="verify-$(openssl rand -hex 4)"
+          VERIFY_PASSWORD=$(openssl rand -hex 24)
+          echo "::add-mask::${VERIFY_USER}"
+          echo "::add-mask::${VERIFY_PASSWORD}"
+          echo "VERIFY_USER=${VERIFY_USER}" >> "$GITHUB_ENV"
+          echo "VERIFY_PASSWORD=${VERIFY_PASSWORD}" >> "$GITHUB_ENV"
           echo "::add-mask::${TOKEN}"
           echo "::add-mask::${SESSION}"
           echo "::add-mask::${ENCKEY}"
@@ -95,6 +102,8 @@ jobs:
             -e "POCKETSCORE_TOKEN_ENCRYPTION_KEY=${ENCKEY}" \
             -e "POCKETSCORE_ACCESS_GATE_TOKEN=${TOKEN}" \
             -e "POCKETSCORE_ACCESS_GATE_MODE=token" \
+            -e "POCKETSCORE_BOOTSTRAP_USER=${VERIFY_USER}" \
+            -e "POCKETSCORE_BOOTSTRAP_PASSWORD=${VERIFY_PASSWORD}" \
             -e "POCKETSCORE_ALLOW_PRIVATE_NETWORK_SOURCES=false" \
             "$IMAGE")
           echo "container_id=$CID"
@@ -113,6 +122,7 @@ jobs:
           # run the six gates against the live container
           rc=0
           BASE_URL="127.0.0.1:${HOST_PORT}" TOKEN="$TOKEN" EVIDENCE="$DIR" CONTAINER="$CID" \
+            POCKETSCORE_VERIFY_USER="$VERIFY_USER" POCKETSCORE_VERIFY_PASSWORD="$VERIFY_PASSWORD" \
             bash scripts/ci/r4322_api_frontend_verify.sh || rc=$?
           echo "gates_exit=$rc"
 

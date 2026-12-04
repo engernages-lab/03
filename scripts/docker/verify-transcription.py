@@ -27,6 +27,10 @@ from pathlib import Path
 
 
 TOKEN = os.environ.get("POCKETSCORE_ACCESS_GATE_TOKEN") or os.environ.get("TEST_ACCESS_TOKEN") or ""
+VERIFY_USER = os.environ.get("POCKETSCORE_VERIFY_USER") or ""
+VERIFY_PASSWORD = os.environ.get("POCKETSCORE_VERIFY_PASSWORD") or ""
+SESSION_COOKIE = ""
+SESSION_COOKIE_NAME = "ps_session"
 
 
 def request(url: str, *, method: str = "GET", data: bytes | None = None, headers: dict | None = None):
@@ -36,10 +40,53 @@ def request(url: str, *, method: str = "GET", data: bytes | None = None, headers
     merged = dict(headers or {})
     if token:
         merged.setdefault("Authorization", f"Bearer {token}")
+    if SESSION_COOKIE:
+        # The API requires a user identity on top of the gate credential.
+        merged.setdefault("Cookie", f"{SESSION_COOKIE_NAME}={SESSION_COOKIE}")
     req = urllib.request.Request(url, data=data, method=method, headers=merged)
-    with urllib.request.urlopen(req, timeout=120) as response:
-        body = response.read()
-        return response.status, (json.loads(body) if body else None)
+    try:
+        with urllib.request.urlopen(req, timeout=120) as response:
+            body = response.read()
+            return response.status, (json.loads(body) if body else None)
+    except urllib.error.HTTPError as exc:
+        body = exc.read()
+        try:
+            payload = json.loads(body) if body else None
+        except ValueError:
+            payload = body.decode("utf-8", "replace")[:400]
+        return exc.code, payload
+
+
+def login(base: str) -> None:
+    """Authenticate and keep only the session cookie (never the response body)."""
+    global SESSION_COOKIE
+    if not VERIFY_USER or not VERIFY_PASSWORD:
+        raise SystemExit(
+            "user authentication is enforced but POCKETSCORE_VERIFY_USER / "
+            "POCKETSCORE_VERIFY_PASSWORD are not set"
+        )
+    body = json.dumps({"username": VERIFY_USER, "password": VERIFY_PASSWORD}).encode()
+    opener = urllib.request.build_opener()
+    token_headers = {"Content-Type": "application/json"}
+    if TOKEN:
+        token_headers["Authorization"] = f"Bearer {TOKEN}"
+    req = urllib.request.Request(
+        f"{base}/api/v1/auth/login", data=body, method="POST", headers=token_headers
+    )
+    try:
+        with opener.open(req, timeout=60) as response:
+            cookies = response.headers.get_all("Set-Cookie") or []
+            status = response.status
+    except urllib.error.HTTPError as exc:
+        raise SystemExit(f"login failed: HTTP {exc.code}") from exc
+    if status != 200:
+        raise SystemExit(f"login failed: HTTP {status}")
+    for raw in cookies:
+        if raw.startswith(f"{SESSION_COOKIE_NAME}="):
+            SESSION_COOKIE = raw.split(";", 1)[0].split("=", 1)[1]
+            break
+    if not SESSION_COOKIE:
+        raise SystemExit("login succeeded but no ps_session cookie was returned")
 
 
 def upload(base: str, audio: Path) -> dict:
@@ -82,11 +129,17 @@ def main() -> int:
     parser.add_argument("--out", default="docker-verification/transcription-result.json")
     parser.add_argument("--timeout", type=int, default=180)
     parser.add_argument("--token", default="", help="access gate bearer token")
+    parser.add_argument("--user", default="", help="test account username (never echoed)")
+    parser.add_argument("--password", default="", help="test account password (never echoed)")
     args = parser.parse_args()
 
-    global TOKEN
+    global TOKEN, VERIFY_USER, VERIFY_PASSWORD
     if args.token:
         TOKEN = args.token
+    if args.user:
+        VERIFY_USER = args.user
+    if args.password:
+        VERIFY_PASSWORD = args.password
 
     base = args.base_url.rstrip("/")
     audio = Path(args.audio)
@@ -95,6 +148,10 @@ def main() -> int:
         return 1
 
     result: dict = {"base_url": base, "audio": audio_metadata(audio), "checked_at": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
+
+    # Authentication first: without a session every business call is 401.
+    login(base)
+    result["authenticated"] = True
 
     started = time.perf_counter()
     asset = upload(base, audio)
@@ -221,3 +278,4 @@ def main() -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
+

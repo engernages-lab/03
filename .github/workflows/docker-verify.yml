@@ -79,9 +79,18 @@ jobs:
           echo "::add-mask::$SESSION"
           echo "::add-mask::$GATE"
           echo "::add-mask::$FERNET"
+          # Per-user authentication (R.4.3 B1): the container needs one real
+          # account to log in with, and the smoke scripts need its password.
+          # Hex keeps the value safe for JSON bodies and shell quoting.
+          VERIFY_USER="verify-$(openssl rand -hex 4)"
+          VERIFY_PASSWORD=$(openssl rand -hex 24)
+          echo "::add-mask::$VERIFY_USER"
+          echo "::add-mask::$VERIFY_PASSWORD"
           echo "TEST_SESSION_SECRET=$SESSION" >> "$GITHUB_ENV"
           echo "TEST_ACCESS_TOKEN=$GATE" >> "$GITHUB_ENV"
           echo "TEST_TOKEN_KEY=$FERNET" >> "$GITHUB_ENV"
+          echo "TEST_VERIFY_USER=$VERIFY_USER" >> "$GITHUB_ENV"
+          echo "TEST_VERIFY_PASSWORD=$VERIFY_PASSWORD" >> "$GITHUB_ENV"
           echo "RUN_ID=${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_ENV"
           echo "VOLUME=pocketscore-c21-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_ENV"
 
@@ -261,6 +270,8 @@ jobs:
             -e POCKETSCORE_DATABASE_URL=sqlite:////data/pocketscore.db \
             -e POCKETSCORE_STORAGE_DIR=/data/storage \
             -e POCKETSCORE_MODEL_PRELOAD=true \
+            -e "POCKETSCORE_BOOTSTRAP_USER=${TEST_VERIFY_USER}" \
+            -e "POCKETSCORE_BOOTSTRAP_PASSWORD=${TEST_VERIFY_PASSWORD}" \
             -e POCKETSCORE_MAX_UPLOAD_MB=50 \
             -e POCKETSCORE_MAX_CONCURRENT_INFERENCES=1 \
             -e POCKETSCORE_INFERENCE_TIMEOUT_SECONDS=300 \
@@ -278,7 +289,10 @@ jobs:
       # HARD DEPLOYMENT GATE: an unauthenticated staging API must be unreachable.
       # If the gate is off (or misconfigured) this step fails the build, so a
       # publicly reachable backend can never be produced by this pipeline.
-      - name: Access gate enforced (anonymous must be blocked)
+      - name: Access gate enforced and user login required
+        env:
+          POCKETSCORE_VERIFY_USER: ${{ env.TEST_VERIFY_USER }}
+          POCKETSCORE_VERIFY_PASSWORD: ${{ env.TEST_VERIFY_PASSWORD }}
         run: bash scripts/deploy/verify-access-gate.sh http://127.0.0.1:8000 "$TEST_ACCESS_TOKEN"
 
       # The SPA and its assets are behind the same gate, so "the file exists in
@@ -356,10 +370,15 @@ jobs:
 
       # ------------------------------------------------------------------- AI
       - name: Real Basic Pitch transcription
+        env:
+          POCKETSCORE_VERIFY_USER: ${{ env.TEST_VERIFY_USER }}
+          POCKETSCORE_VERIFY_PASSWORD: ${{ env.TEST_VERIFY_PASSWORD }}
         run: |
           python3 scripts/docker/verify-transcription.py \
             --base-url http://127.0.0.1:8000 \
             --token "$TEST_ACCESS_TOKEN" \
+            --user "$POCKETSCORE_VERIFY_USER" \
+            --password "$POCKETSCORE_VERIFY_PASSWORD" \
             --audio tests/fixtures/melody.wav \
             --out "$OUT_DIR/transcription-result.json"
 

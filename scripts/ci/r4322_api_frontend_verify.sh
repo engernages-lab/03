@@ -18,9 +18,41 @@ BASE_URL="${BASE_URL:?BASE_URL required}"
 EVIDENCE="${EVIDENCE:?EVIDENCE required}"
 TOKEN="${TOKEN:-}"
 CONTAINER="${CONTAINER:-}"
+VERIFY_USER="${POCKETSCORE_VERIFY_USER:-}"
+VERIFY_PASSWORD="${POCKETSCORE_VERIFY_PASSWORD:-}"
 
 mkdir -p "$EVIDENCE"
 AUTH=(-H "Authorization: Bearer ${TOKEN}")
+
+# ---------------------------------------------------------------------------
+# Per-user sign-in (R.4.3 B1). The gate credential only opens the door; every
+# /api/v1 call additionally needs a user session, so G1/G4/G5 must run with both.
+# When no verifier account is supplied the gates keep their old behaviour and
+# simply report some_origin failures higher up - but CI always supplies one.
+# ---------------------------------------------------------------------------
+COOKIE_JAR="$(mktemp)"
+trap 'rm -f "$COOKIE_JAR"' EXIT
+if [ -n "$VERIFY_USER" ] && [ -n "$VERIFY_PASSWORD" ]; then
+  login_code=$(curl -s -o /tmp/r4322_login.json -w '%{http_code}' --max-time 30 \
+    -c "$COOKIE_JAR" \
+    -H "Authorization: Bearer ${TOKEN}" \
+    -H 'Content-Type: application/json' \
+    -d "{\"username\":\"${VERIFY_USER}\",\"password\":\"${VERIFY_PASSWORD}\"}" \
+    "http://${BASE_URL}/api/v1/auth/login" 2>/dev/null) || login_code="000"
+  login_code=$(printf '%s' "$login_code" | head -n 1)
+  if [ "$login_code" != "200" ]; then
+    echo "G1 FAIL: user login failed (HTTP ${login_code}) - the container must run with" >&2
+    echo "         POCKETSCORE_BOOTSTRAP_USER/PASSWORD so a verification account exists" >&2
+  fi
+  SESSION_COOKIE=$(awk '$6 == "ps_session" {print $7}' "$COOKIE_JAR" | tail -n 1)
+  if [ -n "$SESSION_COOKIE" ]; then
+    AUTH+=(-H "Cookie: ps_session=${SESSION_COOKIE}")
+    export PSC_SESSION_COOKIE="$SESSION_COOKIE"
+    echo "authenticated: ps_session acquired (value not printed)"
+  fi
+else
+  echo "WARNING: POCKETSCORE_VERIFY_USER/PASSWORD not set; user-authenticated gates will fail" >&2
+fi
 
 # --- helpers -----------------------------------------------------------------
 # req <out-body-file> <path> [curl extra args...]
@@ -191,6 +223,7 @@ run_g4() {
       if node -e 'require.resolve("@playwright/test")' 2>/dev/null; then
         echo "G4: @playwright/test resolved via NODE_PATH"
         PSC_BASE_URL="http://${BASE_URL}" POCKETSCORE_ACCESS_GATE_TOKEN="$TOKEN" \
+          POCKETSCORE_SESSION_COOKIE="${PSC_SESSION_COOKIE:-}" \
           npx --prefix frontend playwright test r4322-frontend-backend --config playwright.config.ts --reporter=list \
           || { echo "G4 FAIL: playwright frontend-backend test failed"; rc=1; }
       else
