@@ -13,7 +13,7 @@ from fastapi import APIRouter, Depends, Request, Response, status
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from app.api.deps import bearer_token, current_user_optional, session_tokens
+from app.api.deps import current_user_optional, session_tokens
 from app.core import auth
 from app.core.config import get_settings
 from app.core.db import get_db

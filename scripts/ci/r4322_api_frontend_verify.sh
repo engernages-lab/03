@@ -224,6 +224,8 @@ run_g4() {
         echo "G4: @playwright/test resolved via NODE_PATH"
         PSC_BASE_URL="http://${BASE_URL}" POCKETSCORE_ACCESS_GATE_TOKEN="$TOKEN" \
           POCKETSCORE_SESSION_COOKIE="${PSC_SESSION_COOKIE:-}" \
+          POCKETSCORE_VERIFY_USER="${VERIFY_USER}" \
+          POCKETSCORE_VERIFY_PASSWORD="${VERIFY_PASSWORD}" \
           npx --prefix frontend playwright test r4322-frontend-backend --config playwright.config.ts --reporter=list \
           || { echo "G4 FAIL: playwright frontend-backend test failed"; rc=1; }
       else

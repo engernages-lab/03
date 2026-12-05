@@ -432,16 +432,29 @@ jobs:
           if-no-files-found: warn
 
       - name: Reject an unsupported upload
-
         run: |
           set -euo pipefail
-          # the endpoint is behind the access gate: authenticate first, then the
-          # 415 must come from media validation rather than from the gate
+          # Two walls guard this endpoint: the shared access gate AND a user
+          # session. Sign in first so the 415 comes from media validation rather
+          # than from either credential layer.
+          BASE=http://127.0.0.1:8000
+          AUTH="Authorization: Bearer $TEST_ACCESS_TOKEN"
+          # Uploads need a user identity in addition to the gate credential.
+          # The password goes in on stdin, never in argv, and the jar is removed
+          # whatever the outcome.
+          JAR=$(mktemp); trap 'rm -f "$JAR"' EXIT
+          login=$(printf '{"username":"%s","password":"%s"}' \
+            "$TEST_VERIFY_USER" "$TEST_VERIFY_PASSWORD" \
+            | curl -s -o /dev/null -w '%{http_code}' -c "$JAR" -H "$AUTH" \
+                   -H 'Content-Type: application/json' --data-binary @- \
+                   "$BASE/api/v1/auth/login")
+          test "$login" = "200" || { echo "::error::verification login failed ($login)"; exit 1; }
+          echo "verification session established"
           code=$(curl -s -o /dev/null -w '%{http_code}' \
-            -H "Authorization: Bearer $TEST_ACCESS_TOKEN" \
-            -F "file=@README.md;filename=evil.exe" http://127.0.0.1:8000/api/v1/audio/upload)
+            -H "$AUTH" -b "$JAR" \
+            -F "file=@README.md;filename=evil.exe" "$BASE/api/v1/audio/upload")
           echo "unsupported extension -> HTTP $code"
-          test "$code" = "415"
+          test "$code" = "415" || { echo "::error::expected 415, got '$code'"; exit 1; }
 
       # The size limit must be enforced over the wire, not just in unit tests.
       # The limit is read from the running container instead of assuming 50 MB,
@@ -454,6 +467,14 @@ jobs:
           BASE=http://127.0.0.1:8000
           AUTH="Authorization: Bearer $TEST_ACCESS_TOKEN"
           NAME="pocketscore-c21-${RUN_ID}-main"
+          # Uploads need a user identity in addition to the gate credential.
+          JAR=$(mktemp); trap 'rm -f "$JAR"' EXIT
+          login=$(printf '{"username":"%s","password":"%s"}' \
+            "$TEST_VERIFY_USER" "$TEST_VERIFY_PASSWORD" \
+            | curl -s -o /dev/null -w '%{http_code}' -c "$JAR" -H "$AUTH" \
+                   -H 'Content-Type: application/json' --data-binary @- \
+                   "$BASE/api/v1/auth/login")
+          test "$login" = "200" || { echo "::error::verification login failed ($login)"; exit 1; }
 
           limit_mb=$(docker exec "$NAME" printenv POCKETSCORE_MAX_UPLOAD_MB || true)
           limit_mb=${limit_mb:-100}
@@ -470,7 +491,7 @@ jobs:
           # and closes the connection; the assertion below is on the HTTP status,
           # so the exit code is captured instead of being masked.
           code=$(curl -s -o "$tmp/oversize.json" -w '%{http_code}' --max-time 180 \
-            -H "$AUTH" -F "file=@$tmp/oversize.wav;filename=oversize.wav" \
+            -H "$AUTH" -b "$JAR" -F "file=@$tmp/oversize.wav;filename=oversize.wav" \
             "$BASE/api/v1/audio/upload") || echo "curl exit=$?"
           echo "oversize upload -> HTTP $code"
           head -c 300 "$tmp/oversize.json" || true
@@ -480,7 +501,7 @@ jobs:
             || { echo "::error::413 without the PAYLOAD_TOO_LARGE envelope"; exit 1; }
 
           small=$(curl -s -o /dev/null -w '%{http_code}' \
-            -H "$AUTH" -F "file=@tests/fixtures/melody.wav;filename=melody.wav" \
+            -H "$AUTH" -b "$JAR" -F "file=@tests/fixtures/melody.wav;filename=melody.wav" \
             "$BASE/api/v1/audio/upload")
           echo "in-limit upload -> HTTP $small (expected 201)"
           test "$small" = "201" || { echo "::error::in-limit upload returned $small"; exit 1; }
