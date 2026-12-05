@@ -9,6 +9,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, Depends, File, Query, Response, UploadFile, status
 from sqlalchemy.orm import Session
 
+from app.api.deps import current_owner_id
 from app.core.config import get_settings
 from app.core.db import get_db
 from app.core.errors import PayloadTooLargeError, UnsupportedMediaError
@@ -54,6 +55,7 @@ async def import_file(
     layout_id: Optional[str] = Query(default=None),
     save: bool = Query(default=True, description="persist the parsed document"),
     db: Session = Depends(get_db),
+    owner_id: Optional[str] = Depends(current_owner_id),
 ) -> MusicDocument:
     data = await file.read()
     filename = file.filename or "upload.mid"
@@ -69,13 +71,17 @@ async def import_file(
     )
     core.reindex(document)
     if save:
-        repository.save_document(db, document)
+        repository.save_document(db, document, owner_id=owner_id)
     return document
 
 
 @router.get("/{document_id}/export")
-def export_midi(document_id: str, db: Session = Depends(get_db)) -> Response:
-    document = repository.load_document(db, document_id)
+def export_midi(
+    document_id: str,
+    db: Session = Depends(get_db),
+    owner_id: Optional[str] = Depends(current_owner_id),
+) -> Response:
+    document = repository.load_document(db, document_id, owner_id=owner_id)
     payload = document_to_midi_bytes(document)
     # Header values must be latin-1 safe. Note that str.isalnum() is True for CJK,
     # so a character-class regex is required here - not isalnum().

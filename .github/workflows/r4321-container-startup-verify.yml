@@ -1,0 +1,262 @@
+# R.4.3.2.1 - container startup, healthcheck and port verification.
+#
+# PURPOSE: build the image on a GitHub-hosted Linux runner, start a REAL container,
+# and prove the platform contract end-to-end: it boots, binds 0.0.0.0:8000, passes
+# Docker HEALTHCHECK to "healthy", and answers /health and /ready over host HTTP with
+# the real status codes.
+#
+# SCOPE: verification only. Railway is never contacted. No production credential,
+# database or third-party token is used; the credential values below are generated
+# per-run and are purpose-made throwaways so the container can boot in the exact
+# `production` environment the Dockerfile sets. They never leave the runner.
+
+name: R4.3.2.1 container startup verification
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - ci/r4.3.2.1-container-startup
+
+permissions:
+  contents: read
+
+concurrency:
+  group: r4321-container-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  EVIDENCE: r4321-evidence
+  IMAGE: pocketscore-r4321:test
+  CONTAINER: pocketscore-r4321-probe
+  HOST_PORT: "18080"
+
+jobs:
+  verify:
+    name: Verify container startup, healthcheck and ports
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out the verification branch
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+
+      - name: Prepare evidence directory
+        run: |
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/$EVIDENCE"
+          date -u +%Y-%m-%dT%H:%M:%SZ | tee "$GITHUB_WORKSPACE/$EVIDENCE/started-at.txt"
+
+      - name: Build the image (G1)
+        id: build
+        run: |
+          set -uo pipefail
+          DIR="$GITHUB_WORKSPACE/$EVIDENCE"
+          LOG="$DIR/docker-build.log"
+          echo "docker_version=$(docker --version)" | tee "$DIR/runner-info.txt"
+          echo "runner_os=$RUNNER_OS arch=$RUNNER_ARCH" | tee -a "$DIR/runner-info.txt"
+          START=$(date +%s)
+          rc=0
+          docker build -f backend/Dockerfile -t "$IMAGE" . > "$LOG" 2>&1 || rc=$?
+          ELAPSED=$(( $(date +%s) - START ))
+          echo "build_exit=$rc build_seconds=$ELAPSED" | tee -a "$LOG"
+          IMAGE_ID=$(docker image inspect "$IMAGE" --format '{{.Id}}' 2>/dev/null || echo "")
+          echo "image_id=$IMAGE_ID" | tee -a "$LOG"
+          tail -30 "$LOG"
+          if [ "$rc" -eq 0 ]; then
+            echo "pass" > "$DIR/image-build.status"
+          else
+            echo "fail:exit_$rc" > "$DIR/image-build.status"
+            echo "::error title=image-build::docker build failed (exit $rc)"
+          fi
+          exit "$rc"
+
+      - name: Start the container (G2)
+        if: always() && steps.build.outcome == 'success'
+        run: |
+          set -uo pipefail
+          DIR="$GITHUB_WORKSPACE/$EVIDENCE"
+          LOG="$DIR/container-start.log"
+          # R.4.3.2.1.6: generate throwaway credentials as LOCAL step variables (never
+          # $GITHUB_ENV / $GITHUB_OUTPUT) and register each as masked so any stray
+          # output is redacted. They exist only for this run and die with the container.
+          BOOT_SESSION_SECRET=$(openssl rand -hex 32)
+          BOOT_TOKEN_ENCRYPTION_KEY=$(openssl rand -hex 32)
+          BOOT_ACCESS_GATE_TOKEN=$(openssl rand -hex 24)
+          echo "::add-mask::${BOOT_SESSION_SECRET}"
+          echo "::add-mask::${BOOT_TOKEN_ENCRYPTION_KEY}"
+          echo "::add-mask::${BOOT_ACCESS_GATE_TOKEN}"
+          # Port 8000 inside, mapped to localhost:18080. No host network, no
+          # privileged, no docker socket, no volume, no production data.
+          rc=0
+          {
+            echo "== docker run =="
+            docker run -d --name "$CONTAINER" \
+              -p 127.0.0.1:${HOST_PORT}:8000 \
+              -e "POCKETSCORE_SESSION_SECRET=${BOOT_SESSION_SECRET}" \
+              -e "POCKETSCORE_TOKEN_ENCRYPTION_KEY=${BOOT_TOKEN_ENCRYPTION_KEY}" \
+              -e "POCKETSCORE_ACCESS_GATE_TOKEN=${BOOT_ACCESS_GATE_TOKEN}" \
+              -e "POCKETSCORE_ACCESS_GATE_MODE=token" \
+              -e "POCKETSCORE_ALLOW_PRIVATE_NETWORK_SOURCES=false" \
+              "$IMAGE" \
+              | tee container-id.txt
+            CID=$(cat container-id.txt)
+            echo "container_id=$CID"
+            echo "== immediate status =="
+            docker inspect "$CID" --format 'running={{.State.Running}} started={{.State.StartedAt}} ethnicity={{.Config.User}}'
+            docker inspect "$CID" --format '{{json .NetworkSettings.Ports}}' | tee "$DIR/port-map.json"
+          } > "$LOG" 2>&1 || rc=$?
+          cat "$LOG"
+          tail -30 "$LOG"
+          # capture diagnostics regardless of outcome.
+          # Whitelist ONLY the non-sensitive fields this phase needs; a full
+          # `docker inspect` would embed Config.Env (the throwaway credentials)
+          # into the evidence dir and then into the uploaded artefact.
+          docker inspect "$CID" --format '{"State":{"Status":{{json .State.Status}},"Running":{{json .State.Running}},"ExitCode":{{json .State.ExitCode}},"Health":{{json .State.Health.Status}}},"NetworkSettings":{"Ports":{{json .NetworkSettings.Ports}}}}' \
+            > "$DIR/container-state.json" 2>/dev/null || true
+          docker logs "$CID" > "$DIR/container-logs.txt" 2>&1 || true
+          if [ "$rc" -eq 0 ] && [ -n "$CID" ]; then
+            RUNNING=$(docker inspect "$CID" --format '{{.State.Running}}' 2>/dev/null || echo "false")
+            if [ "$RUNNING" = "true" ]; then
+              echo "pass" > "$DIR/container-start.status"
+            else
+              echo "fail:not_running" > "$DIR/container-start.status"
+              echo "::error title=container-start::container exited immediately"
+              rc=1
+            fi
+          else
+            echo "fail:exit_$rc" > "$DIR/container-start.status"
+            echo "::error title=container-start::docker run failed (exit $rc)"
+          fi
+          exit "$rc"
+
+      - name: Wait for Docker HEALTHCHECK healthy (G3)
+        if: always() && steps.build.outcome == 'success'
+        run: |
+          set -uo pipefail
+          DIR="$GITHUB_WORKSPACE/$EVIDENCE"
+          LOG="$DIR/healthcheck.log"
+          CID=$(cat container-id.txt 2>/dev/null || docker ps -aq --filter "name=$CONTAINER" | head -1)
+          if [ -z "$CID" ]; then
+            echo "fail:no_container" > "$DIR/docker-healthcheck.status"
+            echo "::error title=docker-healthcheck::no container id"
+            exit 1
+          fi
+          # Poll up to 90s for a healthy state; starting -> healthy, unhealthy => fail.
+          DEADLINE=$(( $(date +%s) + 90 ))
+          STATE=""
+          rc=0
+          while [ "$(date +%s)" -lt "$DEADLINE" ]; do
+            STATE=$(docker inspect "$CID" --format '{{.State.Health.Status}}' 2>/dev/null || echo "missing")
+            echo "health_status=$STATE"
+            case "$STATE" in
+              healthy) break ;;
+              unhealthy) rc=1; break ;;
+              starting|missing) sleep 5 ;;
+              *) break ;;
+            esac
+          done
+          docker inspect "$CID" --format '{{json .State.Health}}' > "$DIR/health.json" 2>/dev/null || true
+          { echo "final_status=$STATE"; docker inspect "$CID" --format '{{json .State.Health.Log}}' 2>/dev/null || true; } >> "$LOG" 2>&1
+          cat "$LOG"
+          if [ "$STATE" = "healthy" ]; then
+            echo "pass" > "$DIR/docker-healthcheck.status"
+          else
+            echo "fail:${STATE:-no_health}" > "$DIR/docker-healthcheck.status"
+            echo "::error title=docker-healthcheck::container health is $STATE, expected healthy"
+            rc=1
+          fi
+          exit "$rc"
+
+      - name: Host HTTP verification /health and /ready (G4)
+        if: always() && steps.build.outcome == 'success'
+        run: |
+          set -uo pipefail
+          DIR="$GITHUB_WORKSPACE/$EVIDENCE"
+          LOG="$DIR/http-smoke.log"
+          rc=0
+          probe() {  # $1 path -> stdout is a single machine-readable status code only
+            local path="$1"
+            local code
+            # curl -w '%{http_code}' emits 000 on connection failure; normalise any
+            # empty/unexpected result to 000. Diagnostics go to stderr so they never
+            # pollute the $( ) substitution below.
+            code=$(curl -sS -o /dev/null -w '%{http_code}' "http://127.0.0.1:${HOST_PORT}${path}" 2>/dev/null) \
+              || code="000"
+            code=$(printf '%s' "$code" | head -n 1)
+            [ -n "$code" ] || code="000"
+            printf '%-10s -> %s\n' "$path" "$code" >&2
+            printf '%s' "$code"
+          }
+          HC=$(probe /health)
+          RD=$(probe /ready)
+          {
+            echo "health_status_code=$HC"
+            echo "ready_status_code=$RD"
+            echo "== /health body =="
+            curl -sS "http://127.0.0.1:${HOST_PORT}/health" || true
+            echo ""
+            echo "== /ready body =="
+            curl -sS "http://127.0.0.1:${HOST_PORT}/ready" || true
+          } > "$LOG" 2>&1
+          cat "$LOG"
+          # /health is the platform liveness probe and must be 200. /ready may be
+          # 200 (ready) or 503 (degraded) depending on model_preload; both are valid
+          # productions of the real endpoint, so only /health is a hard 200 gate.
+          if [ "$HC" = "200" ]; then
+            echo "pass" > "$DIR/http-smoke.status"
+          elif [ "$HC" = "000" ]; then
+            echo "fail:connection_refused" > "$DIR/http-smoke.status"
+            echo "::error title=http-smoke::/health connection refused"
+            rc=1
+          else
+            echo "fail:health_${HC}" > "$DIR/http-smoke.status"
+            echo "::error title=http-smoke::/health returned $HC, expected 200"
+            rc=1
+          fi
+          exit "$rc"
+
+      - name: Collect evidence and clean up
+        if: always()
+        run: |
+          set -uo pipefail
+          DIR="$GITHUB_WORKSPACE/$EVIDENCE"
+          CID=$(cat container-id.txt 2>/dev/null || docker ps -aq --filter "name=$CONTAINER" | head -1)
+          # capture final diagnostics BEFORE removal. Whitelist only, same as the
+          # startup step - a full inspect would leak Config.Env into the artefact.
+          if [ -n "$CID" ]; then
+            docker inspect "$CID" --format '{"State":{"Status":{{json .State.Status}},"Running":{{json .State.Running}},"ExitCode":{{json .State.ExitCode}},"Health":{{json .State.Health.Status}}},"NetworkSettings":{"Ports":{{json .NetworkSettings.Ports}}}}' \
+              > "$DIR/final-state.json" 2>/dev/null || true
+            docker logs "$CID" > "$DIR/final-logs.txt" 2>&1 || true
+          fi
+          # cleanup (never masks a prior gate failure)
+          docker rm -f "$CONTAINER" > /dev/null 2>&1 || true
+          docker rmi "$IMAGE" > /dev/null 2>&1 || true
+          echo "cleanup_done=$(date -u +%H:%M:%S)" | tee "$DIR/cleanup.txt"
+
+      - name: Fill missing status files
+        if: always()
+        run: |
+          set -uo pipefail
+          DIR="$GITHUB_WORKSPACE/$EVIDENCE"
+          for name in image-build container-start docker-healthcheck http-smoke; do
+            if [ ! -s "$DIR/$name.status" ]; then
+              echo "fail:not_executed" > "$DIR/$name.status"
+              echo "recorded not_executed for $name"
+            fi
+          done
+          ls -1 "$DIR"/*.status
+
+      - name: Summarise the evidence
+        if: always()
+        run: |
+          set -uo pipefail
+          python3 scripts/ci/r4321_summary.py "$GITHUB_WORKSPACE/$EVIDENCE"
+
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: r4321-container-evidence-${{ github.run_id }}
+          path: r4321-evidence/
+          if-no-files-found: warn
+          retention-days: 30

@@ -19,13 +19,20 @@ from app.schemas.music_document import (
     SourceMetadata,
     TimeSignature,
 )
+from app.services import ownership
 
 
 def _dumps(value) -> str:
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
 
-def save_document(session: Session, document: MusicDocument, *, create: bool = True) -> MusicDocument:
+def save_document(
+    session: Session,
+    document: MusicDocument,
+    *,
+    create: bool = True,
+    owner_id: Optional[str] = None,
+) -> MusicDocument:
     record = session.get(MusicDocumentRecord, document.document_id)
     if record is None:
         if not create:
@@ -36,6 +43,16 @@ def save_document(session: Session, document: MusicDocument, *, create: bool = T
             )
         record = MusicDocumentRecord(id=document.document_id)
         session.add(record)
+    else:
+        # An update must come from the owner; otherwise it looks like a miss.
+        ownership.assert_owned(
+            record,
+            owner_id,
+            code="MUSIC_DOCUMENT_NOT_FOUND",
+            message=f"MusicDocument {document.document_id!r} not found",
+        )
+    if ownership.enforce():
+        record.owner_id = owner_id
 
     record.schema_version = document.schema_version
     record.title = document.title
@@ -83,13 +100,14 @@ def save_document(session: Session, document: MusicDocument, *, create: bool = T
                 kind=event.kind,
                 chord_id=event.chord_id,
                 tie_group=event.tie_group,
+                confidence=event.confidence,
             )
         )
     session.commit()
     return document
 
 
-def load_document(session: Session, document_id: str) -> MusicDocument:
+def load_document(session: Session, document_id: str, *, owner_id: Optional[str] = None) -> MusicDocument:
     record = session.get(MusicDocumentRecord, document_id)
     if record is None:
         raise NotFoundError(
@@ -97,6 +115,12 @@ def load_document(session: Session, document_id: str) -> MusicDocument:
             code="MUSIC_DOCUMENT_NOT_FOUND",
             details={"document_id": document_id},
         )
+    ownership.assert_owned(
+        record,
+        owner_id,
+        code="MUSIC_DOCUMENT_NOT_FOUND",
+        message=f"MusicDocument {document_id!r} not found",
+    )
     try:
         layout = KeyboardLayout.model_validate(json.loads(record.keyboard_layout_json))
         notation = NotationSettings.model_validate(json.loads(record.notation_settings_json))
@@ -135,6 +159,7 @@ def load_document(session: Session, document_id: str) -> MusicDocument:
             kind=e.kind,
             chord_id=e.chord_id,
             tie_group=e.tie_group,
+            confidence=e.confidence,
         )
         for e in sorted(record.events, key=lambda e: (e.start_time, e.pk))
     ]
@@ -159,10 +184,17 @@ def load_document(session: Session, document_id: str) -> MusicDocument:
 
 
 def list_documents(
-    session: Session, *, limit: int = 50, offset: int = 0, query: Optional[str] = None
+    session: Session,
+    *,
+    limit: int = 50,
+    offset: int = 0,
+    query: Optional[str] = None,
+    owner_id: Optional[str] = None,
 ) -> Tuple[List[MusicDocumentRecord], int]:
     stmt = select(MusicDocumentRecord)
     count_stmt = select(func.count()).select_from(MusicDocumentRecord)
+    stmt = ownership.filter_query(stmt, MusicDocumentRecord, owner_id)
+    count_stmt = ownership.filter_query(count_stmt, MusicDocumentRecord, owner_id)
     if query:
         like = f"%{query.strip()}%"
         stmt = stmt.where(MusicDocumentRecord.title.ilike(like) | MusicDocumentRecord.artist.ilike(like))
@@ -175,7 +207,7 @@ def list_documents(
     return rows, total
 
 
-def delete_document(session: Session, document_id: str) -> None:
+def delete_document(session: Session, document_id: str, *, owner_id: Optional[str] = None) -> None:
     record = session.get(MusicDocumentRecord, document_id)
     if record is None:
         raise NotFoundError(
@@ -183,9 +215,18 @@ def delete_document(session: Session, document_id: str) -> None:
             code="MUSIC_DOCUMENT_NOT_FOUND",
             details={"document_id": document_id},
         )
+    ownership.assert_owned(
+        record,
+        owner_id,
+        code="MUSIC_DOCUMENT_NOT_FOUND",
+        message=f"MusicDocument {document_id!r} not found",
+    )
     session.delete(record)
     session.commit()
 
 
-def document_exists(session: Session, document_id: str) -> bool:
-    return session.get(MusicDocumentRecord, document_id) is not None
+def document_exists(session: Session, document_id: str, *, owner_id: Optional[str] = None) -> bool:
+    record = session.get(MusicDocumentRecord, document_id)
+    if record is None:
+        return False
+    return ownership.is_owner(record, owner_id)

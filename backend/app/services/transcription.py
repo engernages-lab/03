@@ -9,19 +9,22 @@ Fabricating notes would violate the project's acceptance rules.
 from __future__ import annotations
 
 import json
+import time
 from typing import Any, Dict, List, Optional
 
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
 from app.core.errors import AppError, NotFoundError, ValidationAppError
 from app.core.logging import get_logger
 from app.core.timeutils import utc_iso
 from app.models.audio import AudioAssetRecord
 from app.models.source import TranscriptionJobRecord
 from app.schemas.music_document import new_id
-from app.services import eligibility, library
+from app.services import eligibility, library, ownership
 from app.services.audio import assets as audio_assets
 from app.services.audio import note_extraction
+from app.services.audio.model_manager import model_manager
 from app.services.music_document import repository
 
 logger = get_logger("pocketscore.transcription")
@@ -36,6 +39,7 @@ def create_job(
     track_id: Optional[str] = None,
     document_id: Optional[str] = None,
     user_confirmed_rights: bool = False,
+    owner_id: Optional[str] = None,
 ) -> TranscriptionJobRecord:
     if asset_id is None and track_id is None:
         raise ValidationAppError(
@@ -65,6 +69,13 @@ def create_job(
         raise NotFoundError(
             f"audio asset {asset_id!r} not found", code="AUDIO_ASSET_NOT_FOUND"
         )
+    # Never let a job be created over someone else's audio (R.4.3 B2).
+    ownership.assert_owned(
+        asset,
+        owner_id,
+        code="AUDIO_ASSET_NOT_FOUND",
+        message=f"audio asset {asset_id!r} not found",
+    )
 
     job = TranscriptionJobRecord(
         id=new_id("job_"),
@@ -74,13 +85,43 @@ def create_job(
         source_kind=source_kind,
         status="queued",
         progress=0,
+        owner_id=owner_id if ownership.enforce() else None,
     )
     session.add(job)
     session.commit()
     return job
 
 
-def get_job(session: Session, job_id: str) -> TranscriptionJobRecord:
+def get_job(session: Session, job_id: str, *, owner_id: Optional[str] = None) -> TranscriptionJobRecord:
+    job = session.get(TranscriptionJobRecord, job_id)
+    if job is None:
+        raise NotFoundError(
+            f"transcription job {job_id!r} not found", code="TRANSCRIPTION_JOB_NOT_FOUND"
+        )
+    return ownership.assert_owned(
+        job,
+        owner_id,
+        code="TRANSCRIPTION_JOB_NOT_FOUND",
+        message=f"transcription job {job_id!r} not found",
+    )
+
+
+def list_jobs(
+    session: Session,
+    limit: int = 50,
+    offset: int = 0,
+    *,
+    owner_id: Optional[str] = None,
+) -> List[TranscriptionJobRecord]:
+    from sqlalchemy import select
+
+    stmt = select(TranscriptionJobRecord).order_by(TranscriptionJobRecord.created_at.desc())
+    stmt = ownership.filter_query(stmt, TranscriptionJobRecord, owner_id)
+    return list(session.execute(stmt.limit(limit).offset(offset)).scalars())
+
+
+def _get_job_unscoped(session: Session, job_id: str) -> TranscriptionJobRecord:
+    """Internal lookup for worker paths that already own the job id."""
     job = session.get(TranscriptionJobRecord, job_id)
     if job is None:
         raise NotFoundError(
@@ -89,22 +130,13 @@ def get_job(session: Session, job_id: str) -> TranscriptionJobRecord:
     return job
 
 
-def list_jobs(session: Session, limit: int = 50, offset: int = 0) -> List[TranscriptionJobRecord]:
-    from sqlalchemy import select
-
-    return list(
-        session.execute(
-            select(TranscriptionJobRecord)
-            .order_by(TranscriptionJobRecord.created_at.desc())
-            .limit(limit)
-            .offset(offset)
-        ).scalars()
-    )
-
-
 def run_job(session: Session, job_id: str) -> TranscriptionJobRecord:
-    """Execute the pipeline synchronously (call from a worker thread)."""
-    job = get_job(session, job_id)
+    """Execute the pipeline synchronously (call from a worker thread).
+
+    This is an internal entry point: the API resolves and authorises the job
+    before calling it, so it deliberately does not re-check ownership here.
+    """
+    job = _get_job_unscoped(session, job_id)
     warnings: List[str] = []
     try:
         job.status = "validating"
@@ -147,7 +179,44 @@ def run_job(session: Session, job_id: str) -> TranscriptionJobRecord:
             session.commit()
             return job
 
-        notes = note_extraction.transcribe_file(path)
+        from app.services.audio.inference_limiter import InferenceBusy, get_limiter
+
+        limiter = get_limiter()
+        settings = get_settings()
+        started_inference = time.perf_counter()
+        timings: Dict[str, float] = {}
+        try:
+            # Bounded concurrency: a job either gets a slot or the API reports
+            # 503 INFERENCE_BUSY instead of queueing without limit.
+            with limiter.slot(float(settings.inference_queue_timeout_seconds)) as slot_timings:
+                timings = slot_timings
+                result = note_extraction.transcribe_result(path)
+        except InferenceBusy as exc:
+            job.status = "failed"
+            job.progress = 100
+            job.error = (
+                f"INFERENCE_BUSY: 识别服务正忙（并发上限 {exc.limit}，已等待 "
+                f"{exc.waited_seconds:.1f}s），请稍后重试"
+            )
+            job.warnings_json = json.dumps(warnings, ensure_ascii=False)
+            session.commit()
+            return job
+
+        inference_seconds = round(time.perf_counter() - started_inference, 3)
+        notes = result.notes
+        if inference_seconds > settings.inference_timeout_seconds:
+            # The thread cannot be pre-empted, so the work already finished; we
+            # only refuse to publish a result that blew the budget.
+            limiter.mark_timeout()
+            job.status = "failed"
+            job.progress = 100
+            job.error = (
+                f"INFERENCE_TIMEOUT: 识别耗时 {inference_seconds:.1f}s 超过上限 "
+                f"{settings.inference_timeout_seconds}s"
+            )
+            job.warnings_json = json.dumps(warnings, ensure_ascii=False)
+            session.commit()
+            return job
 
         job.status = "postprocessing"
         job.progress = 85
@@ -176,19 +245,35 @@ def run_job(session: Session, job_id: str) -> TranscriptionJobRecord:
             filename=asset.filename,
             extra_notes=f"由 {note_extraction.MODEL_NAME} {note_extraction.MODEL_VERSION} 识别",
         )
-        repository.save_document(session, document)
+        repository.save_document(session, document, owner_id=job.owner_id)
 
         job.document_id = document.document_id
         job.events_produced = len(notes)
         job.method = note_extraction.MODEL_ID
         job.confidence = round(
-            sum(note.amplitude for note in notes) / len(notes), 4
+            sum((note.confidence or note.amplitude) for note in notes) / len(notes), 4
+        )
+        # keep the pre/post-processing comparison so the UI can show what the
+        # post-processing changed (never presented as accuracy)
+        job.analysis_json = json.dumps(
+            {
+                **analysis,
+                "pipeline": result.stats,
+                "raw_notes": len(result.raw),
+                "final_notes": len(result.notes),
+                "postprocess_version": "V1.1-A",
+                "inference_seconds": inference_seconds,
+                "queue_wait_seconds": round(timings.get("queue_wait", 0.0), 3),
+                "model_load_seconds": model_manager.state.load_seconds,
+            },
+            ensure_ascii=False,
         )
         job.status = "completed"
         job.progress = 100
         warnings.append(
-            f"{note_extraction.MODEL_NAME} {note_extraction.MODEL_VERSION} 识别出 {len(notes)} 个音符，"
-            "已写入 MusicDocument；复音与多乐器精度有限，请在谱面中人工校对。"
+            f"{note_extraction.MODEL_NAME} {note_extraction.MODEL_VERSION} 识别出 {len(result.raw)} 个候选音符，"
+            f"后处理（泛音抑制/重复音切分/合并）后写入 {len(notes)} 个；"
+            "复音与快速乐句精度有限，请在谱面中人工校对。"
         )
         job.warnings_json = json.dumps(warnings, ensure_ascii=False)
         session.commit()
@@ -212,8 +297,10 @@ def run_job(session: Session, job_id: str) -> TranscriptionJobRecord:
         return job
 
 
-def cancel_job(session: Session, job_id: str) -> TranscriptionJobRecord:
-    job = get_job(session, job_id)
+def cancel_job(
+    session: Session, job_id: str, *, owner_id: Optional[str] = None
+) -> TranscriptionJobRecord:
+    job = get_job(session, job_id, owner_id=owner_id)
     if job.status in ACTIVE_STATUSES:
         job.status = "cancelled"
         job.progress = 100
@@ -222,6 +309,9 @@ def cancel_job(session: Session, job_id: str) -> TranscriptionJobRecord:
 
 
 def job_to_dict(job: TranscriptionJobRecord) -> Dict[str, Any]:
+    analysis = json.loads(job.analysis_json) if job.analysis_json else None
+    pipeline = (analysis or {}).get("pipeline") or {}
+    quality = pipeline.get("quality") or {}
     return {
         "job_id": job.id,
         "document_id": job.document_id,
@@ -233,7 +323,18 @@ def job_to_dict(job: TranscriptionJobRecord) -> Dict[str, Any]:
         "method": job.method,
         "confidence": job.confidence,
         "events_produced": job.events_produced,
-        "analysis": json.loads(job.analysis_json) if job.analysis_json else None,
+        "analysis": analysis,
+        # V1.1-A: what the post-processing changed and how reliable it looks
+        "quality": quality or None,
+        "pipeline": {
+            "version": (analysis or {}).get("postprocess_version"),
+            "raw_notes": (analysis or {}).get("raw_notes"),
+            "final_notes": (analysis or {}).get("final_notes"),
+            "removed_harmonic": pipeline.get("removed_harmonic"),
+            "split_extra": pipeline.get("split_extra"),
+        }
+        if pipeline
+        else None,
         "warnings": json.loads(job.warnings_json) if job.warnings_json else [],
         "error": job.error,
         "created_at": utc_iso(job.created_at),

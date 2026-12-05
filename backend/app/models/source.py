@@ -37,6 +37,8 @@ class MusicSourceRecord(Base, TimestampMixin):
     capabilities_json: Mapped[str] = mapped_column(Text, default="{}", nullable=False)
     connected_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     last_error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    # Owner of this connected source + its credentials (R.4.3 B2).
+    owner_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True, index=True)
 
     permissions: Mapped[Optional["MusicSourcePermissionRecord"]] = relationship(
         back_populates="source", cascade="all, delete-orphan", uselist=False
@@ -256,5 +258,8 @@ class TranscriptionJobRecord(Base, TimestampMixin):
     analysis_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     warnings_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    # Owner of this transcription job (R.4.3 B2).
+    owner_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True, index=True)
 
     __table_args__ = (Index("ix_jobs_status", "status"),)
+
