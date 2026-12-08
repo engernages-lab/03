@@ -126,6 +126,10 @@ class UnifiedTrackRecord(Base, TimestampMixin):
     stream_url: Mapped[Optional[str]] = mapped_column(String(1024), nullable=True)
     is_local: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     play_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    # Owner of a *private* (is_local) track, set at import time (R.4.3.3-LIB.3.5).
+    # NULL is meaningful: on a public catalogue row it means "visible to every
+    # user", on an is_local row it means "unclaimed" (visible to nobody).
+    owner_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True, index=True)
 
     __table_args__ = (
         UniqueConstraint("source_id", "external_track_id", name="uq_tracks_source_external"),
@@ -188,6 +192,9 @@ class UnifiedPlaylistRecord(Base, TimestampMixin):
     track_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     is_user_owned: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     metadata_json: Mapped[str] = mapped_column(Text, default="{}", nullable=False)
+    # NULL + is_user_owned=False is a read-only public/provider playlist;
+    # NULL + is_user_owned=True is unclaimed legacy data (readable by nobody).
+    owner_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True, index=True)
 
     __table_args__ = (
         UniqueConstraint("source_id", "external_playlist_id", name="uq_playlists_source_external"),
@@ -213,15 +220,30 @@ class PlaylistTrackRecord(Base):
 
 
 class FavoriteRecord(Base):
+    """One track favourited by one user.
+
+    The legacy table used ``track_id`` as its primary key, which made a favourite
+    a global singleton: one user's click changed everybody's state. A surrogate
+    key plus ``UNIQUE(owner_id, track_id)`` lets two users favourite the same
+    track independently while "add twice" stays idempotent.
+    """
+
     __tablename__ = "user_favorites"
 
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    owner_id: Mapped[str] = mapped_column(String(36), nullable=False)
     track_id: Mapped[str] = mapped_column(
-        String(64), ForeignKey("unified_tracks.id", ondelete="CASCADE"), primary_key=True
+        String(64), ForeignKey("unified_tracks.id", ondelete="CASCADE"), nullable=False
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, nullable=False
     )
     note: Mapped[Optional[str]] = mapped_column(String(280), nullable=True)
+
+    __table_args__ = (
+        UniqueConstraint("owner_id", "track_id", name="uq_favorites_owner_track"),
+        Index("ix_favorites_owner_created", "owner_id", "created_at"),
+    )
 
 
 class PlaybackHistoryRecord(Base):
@@ -236,8 +258,14 @@ class PlaybackHistoryRecord(Base):
     )
     position_seconds: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
     completed: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    # Per-user history. NULL rows are pre-ownership leftovers: invisible to every
+    # user and never deleted by ``clear_history``.
+    owner_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True, index=True)
 
-    __table_args__ = (Index("ix_history_played_at", "played_at"),)
+    __table_args__ = (
+        Index("ix_history_played_at", "played_at"),
+        Index("ix_history_owner_played", "owner_id", "played_at"),
+    )
 
 
 class TranscriptionJobRecord(Base, TimestampMixin):

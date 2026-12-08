@@ -6,12 +6,13 @@ and providers without a byte-stream capability cannot be proxied at all.
 
 from __future__ import annotations
 
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
+from app.api.deps import current_owner_id
 from app.core.db import get_db
 from app.core.errors import AppError, ProviderError, ProviderUnavailableError, ValidationAppError
 from app.services import library
@@ -21,10 +22,18 @@ router = APIRouter()
 
 
 @router.get("/stream/{track_id}")
-async def stream_info(track_id: str, db: Session = Depends(get_db)) -> Dict[str, Any]:
-    """Resolve how a track may be played (never bypasses provider permissions)."""
-    track = library.get_track(db, track_id)
-    source = library.get_source(db, track.source_id)
+async def stream_info(
+    track_id: str,
+    db: Session = Depends(get_db),
+    owner_id: Optional[str] = Depends(current_owner_id),
+) -> Dict[str, Any]:
+    """Resolve how a track may be played (never bypasses provider permissions).
+
+    Both lookups are owner-scoped: a private import is only playable by the user
+    who uploaded it, and an unclaimed local track by nobody (LIB.2 D3/D4).
+    """
+    track = library.get_track(db, track_id, owner_id=owner_id)
+    source = library.get_source(db, track.source_id, owner_id=owner_id)
     adapter = registry.build_adapter(source, session=db)
     info = await adapter.get_stream(track.external_track_id) if adapter.capabilities.playback else None
 
@@ -56,9 +65,10 @@ async def proxy_stream(
     external_id: str,
     request: Request,
     db: Session = Depends(get_db),
+    owner_id: Optional[str] = Depends(current_owner_id),
 ):
     """Authenticated byte proxy that relays upstream status and Range headers."""
-    source = library.get_source(db, source_id)
+    source = library.get_source(db, source_id, owner_id=owner_id)
     adapter = registry.build_adapter(source, session=db)
     if source.provider == "spotify":
         raise AppError(

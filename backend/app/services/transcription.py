@@ -48,7 +48,9 @@ def create_job(
 
     source_kind = "local_upload"
     if track_id:
-        track = library.get_track(session, track_id)
+        # Owner-scoped: a private import may only be transcribed by its owner,
+        # and an unclaimed local track by nobody (LIB.2 D3/D4).
+        track = library.get_track(session, track_id, owner_id=owner_id)
         result = eligibility.evaluate(session, track, user_confirmed_rights=user_confirmed_rights)
         if result.status is not eligibility.EligibilityStatus.ELIGIBLE:
             raise AppError(
