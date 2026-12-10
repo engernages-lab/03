@@ -143,7 +143,9 @@ def create_source(payload: SourceCreateRequest, db: Session = Depends(get_db),
         }
         config = {k: v for k, v in config.items() if v}
 
-    record = library.create_source(db, provider=provider, display_name=display_name, config=config)
+    record = library.create_source(
+        db, provider=provider, display_name=display_name, config=config, owner_id=owner_id
+    )
     return _source_out(db, record)
 
 

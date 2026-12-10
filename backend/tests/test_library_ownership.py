@@ -383,3 +383,135 @@ def test_eligibility_is_owner_scoped(ctx):
     assert client.get(f"/api/v1/eligibility/{tid}", headers=a).status_code == 200
     assert client.get(f"/api/v1/eligibility/{tid}", headers=b).status_code == 404
     assert client.get("/api/v1/eligibility/trk-unclaimed", headers=a).status_code == 404
+
+
+# --------------------------------------------- LIB.3.6 H-01 / H-02 regressions
+
+
+def test_created_source_is_owned_and_readable(ctx):
+    """H-01: a source created through the API must belong to its creator."""
+    from app.services.sources.registry import USER_CREATABLE
+
+    provider = sorted(USER_CREATABLE)[0]
+    client, a, b = ctx["client"], ctx["alice"], ctx["bob"]
+
+    created = client.post(
+        "/api/v1/sources",
+        json={"provider": provider, "display_name": "Alice Server One"},
+        headers=a,
+    )
+    assert created.status_code == 201, created.text
+    source_id = created.json()["source_id"]
+
+    own = client.get(f"/api/v1/sources/{source_id}", headers=a)
+    assert own.status_code == 200, "the creator must be able to read their own source"
+
+    assert client.get(f"/api/v1/sources/{source_id}", headers=b).status_code == 404
+    assert client.delete(f"/api/v1/sources/{source_id}", headers=b).status_code == 404
+
+    ids_a = {s["source_id"] for s in client.get("/api/v1/sources", headers=a).json()}
+    ids_b = {s["source_id"] for s in client.get("/api/v1/sources", headers=b).json()}
+    assert source_id in ids_a and source_id not in ids_b
+
+    session = ctx["factory"]()()
+    from app.models.source import MusicSourceRecord
+
+    assert session.get(MusicSourceRecord, source_id).owner_id == ctx["ids"]["alice"]
+    session.close()
+
+
+def test_stats_counts_shared_and_own_sources(ctx):
+    """H-02: the shared local source counts for everyone, private ones only for
+    their owner - and one user's sources never inflate another's number."""
+    from app.services.sources.registry import USER_CREATABLE
+
+    provider = sorted(USER_CREATABLE)[0]
+    client, a, b = ctx["client"], ctx["alice"], ctx["bob"]
+
+    before_a = client.get("/api/v1/library/stats", headers=a).json()["sources"]
+    before_b = client.get("/api/v1/library/stats", headers=b).json()["sources"]
+
+    for index in range(2):
+        assert client.post(
+            "/api/v1/sources",
+            json={"provider": provider, "display_name": f"Alice Two {index}"},
+            headers=a,
+        ).status_code == 201
+
+    after_a = client.get("/api/v1/library/stats", headers=a).json()["sources"]
+    after_b = client.get("/api/v1/library/stats", headers=b).json()["sources"]
+
+    assert after_a == before_a + 2, "the creator sees their new sources"
+    assert after_b == before_b, "another user's sources must not be counted"
+    assert after_b >= 1, "the shared local source is part of every user's count"
+
+# ---------------------------------------- LIB.3.7 additional coverage (E1/E2)
+
+
+def _create_source(ctx, who: str, name: str):
+    from app.services.sources.registry import USER_CREATABLE
+
+    provider = sorted(USER_CREATABLE)[0]
+    return ctx["client"].post(
+        "/api/v1/sources",
+        json={"provider": provider, "display_name": name},
+        headers=ctx[who],
+    )
+
+
+def test_owner_can_delete_own_source(ctx):
+    """E1 Test 6: the owner deletes their own source and it disappears."""
+    client, a = ctx["client"], ctx["alice"]
+    created = _create_source(ctx, "alice", "Delete Me")
+    assert created.status_code == 201, created.text
+    source_id = created.json()["source_id"]
+
+    assert client.delete(f"/api/v1/sources/{source_id}", headers=a).status_code == 204
+    assert client.get(f"/api/v1/sources/{source_id}", headers=a).status_code == 404
+
+
+def test_local_source_stays_shared_and_unclaimed(ctx):
+    """E1 Test 7: the built-in local source is shared and never user-owned."""
+    from app.models.source import MusicSourceRecord
+    from app.services import library as library_service
+
+    session = ctx["factory"]()()
+    library_service.ensure_local_source(session)
+    local = session.get(MusicSourceRecord, library_service.LOCAL_SOURCE_ID)
+    assert local is not None
+    assert local.owner_id is None, "the shared local source must not get a user owner"
+    session.close()
+
+    # addressable by both users even though it belongs to nobody
+    for who in ("alice", "bob"):
+        assert ctx["client"].get(
+            f"/api/v1/sources/{library_service.LOCAL_SOURCE_ID}", headers=ctx[who]
+        ).status_code == 200
+
+
+def test_unclaimed_foreign_source_is_not_counted(ctx):
+    """E2 Test 11: a non-local source with owner_id NULL is unclaimed history.
+
+    It must not be visible to anybody and must not inflate stats.
+    """
+    from app.models.source import MusicSourceRecord
+
+    session = ctx["factory"]()()
+    session.add(
+        MusicSourceRecord(
+            id="src_orphan", provider="subsonic", display_name="Orphan",
+            status="connected", config_json="{}", capabilities_json="{}", owner_id=None,
+        )
+    )
+    session.commit()
+    session.close()
+
+    client = ctx["client"]
+    for who in ("alice", "bob"):
+        ids = {s["source_id"] for s in client.get("/api/v1/sources", headers=ctx[who]).json()}
+        assert "src_orphan" not in ids
+        assert client.get("/api/v1/sources/src_orphan", headers=ctx[who]).status_code == 404
+
+    # and it does not appear in the count: only the shared LOCAL_SOURCE may be NULL
+    stats = client.get("/api/v1/library/stats", headers=ctx["alice"]).json()
+    assert stats["sources"] == client.get("/api/v1/library/stats", headers=ctx["bob"]).json()["sources"]

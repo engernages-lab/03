@@ -13,7 +13,7 @@ import json
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -155,7 +155,15 @@ def create_source(
     display_name: str,
     config: Dict[str, Any],
     status: str = "disconnected",
+    owner_id: Optional[str] = None,
 ) -> MusicSourceRecord:
+    """Create a user-owned source.
+
+    ``owner_id`` comes from the authenticated request context, never from the
+    body: ``get_source``/``list_sources`` refuse a non-local source without a
+    matching owner, so a source stored with ``owner_id = NULL`` would be
+    invisible to the very user who created it (LIB.3.6 H-01).
+    """
     source_id = new_id("src_")
     record = MusicSourceRecord(
         id=source_id,
@@ -165,6 +173,7 @@ def create_source(
         config_json=json.dumps(config, ensure_ascii=False),
         capabilities_json="{}",
     )
+    ownership.apply_owner(record, owner_id)
     session.add(record)
     session.flush()
     session.add(
@@ -664,7 +673,18 @@ def library_stats(session: Session, *, owner_id: Optional[str] = None) -> Dict[s
         duration_stmt = duration_stmt.where(track_clause)
 
     sources_stmt = select(func.count()).select_from(MusicSourceRecord)
-    sources_stmt = ownership.filter_query(sources_stmt, MusicSourceRecord, owner_id)
+    if ownership.enforce():
+        # The built-in local source is shared infrastructure (owner_id IS NULL)
+        # and every user can use it, so it belongs in everybody's count; other
+        # sources are private and only count for their owner. Counting with
+        # just ``filter_query`` made this number 0 for every authenticated user
+        # (LIB.3.6 H-02).
+        sources_stmt = sources_stmt.where(
+            or_(
+                MusicSourceRecord.id == LOCAL_SOURCE_ID,
+                MusicSourceRecord.owner_id == owner_id,
+            )
+        )
 
     playlists_stmt = select(func.count()).select_from(UnifiedPlaylistRecord)
     playlist_clause = ownership.playlist_visible_clause(UnifiedPlaylistRecord, owner_id)
