@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import os
 import shutil
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -15,8 +16,10 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.core.errors import NotFoundError, PayloadTooLargeError, ValidationAppError
 from app.core.logging import get_logger
+from app.core.paths import ensure_within, safe_resolve_storage_path, sanitize_upload_filename
 from app.models.audio import AudioAssetRecord
 from app.schemas.music_document import new_id
+from app.services import ownership
 from app.services.audio.probe import (
     MIME_TYPES,
     analyse,
@@ -33,6 +36,14 @@ logger = get_logger("pocketscore.audio.assets")
 
 def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
+
+
+def _sha256_file(path: Path, chunk_size: int = 1024 * 1024) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(chunk_size), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def extract_tags(path: Path) -> Dict[str, Any]:
@@ -133,8 +144,13 @@ def ingest_audio(
     source_id: Optional[str] = None,
     title: Optional[str] = None,
     artist: Optional[str] = None,
+    owner_id: Optional[str] = None,
 ) -> Tuple[AudioAssetRecord, bool]:
-    """Store an uploaded audio file. Returns ``(asset, created)``."""
+    """Store an uploaded audio file that is already in memory.
+
+    Prefer :func:`ingest_audio_from_path` for HTTP uploads: it keeps the bytes on
+    disk from the first chunk instead of materialising the whole file in RAM.
+    """
     settings = get_settings()
     settings.ensure_directories()
 
@@ -148,9 +164,7 @@ def ingest_audio(
         )
 
     checksum = _sha256(data)
-    existing = session.execute(
-        select(AudioAssetRecord).where(AudioAssetRecord.checksum_sha256 == checksum)
-    ).scalars().first()
+    existing = _find_owned_by_checksum(session, checksum, owner_id)
     if existing is not None:
         logger.info("audio asset deduplicated by checksum (%s)", checksum[:12])
         return existing, False
@@ -159,6 +173,109 @@ def ingest_audio(
     target_dir.mkdir(parents=True, exist_ok=True)
     target = target_dir / f"{checksum}{ext}"
     target.write_bytes(data)
+    return _finalise_asset(
+        session,
+        target,
+        checksum=checksum,
+        ext=ext,
+        size_bytes=len(data),
+        filename=filename,
+        source_id=source_id,
+        title=title,
+        artist=artist,
+        owner_id=owner_id,
+    )
+
+
+def _find_owned_by_checksum(
+    session: Session, checksum: str, owner_id: Optional[str]
+) -> Optional[AudioAssetRecord]:
+    """Content-addressed dedup, scoped to the caller.
+
+    Reusing another user's row would hand them this upload's id (and its
+    metadata) as a "deduplicated" result, so the lookup is owner-scoped whenever
+    ownership is enforced. The bytes on disk are still shared by content hash.
+    """
+    stmt = select(AudioAssetRecord).where(AudioAssetRecord.checksum_sha256 == checksum)
+    stmt = ownership.filter_query(stmt, AudioAssetRecord, owner_id)
+    return session.execute(stmt).scalars().first()
+
+
+def ingest_audio_from_path(
+    session: Session,
+    source_path: Path,
+    filename: str,
+    *,
+    source_id: Optional[str] = None,
+    title: Optional[str] = None,
+    artist: Optional[str] = None,
+    owner_id: Optional[str] = None,
+) -> Tuple[AudioAssetRecord, bool]:
+    """Store an audio file that is already on disk (streamed upload path).
+
+    The bytes never live in Python memory: the caller streams the request into a
+    temporary file with a running size cap, and this function hashes, dedupes and
+    moves that file into the content-addressed store.
+    """
+    settings = get_settings()
+    settings.ensure_directories()
+
+    ext = validate_extension(filename)
+    size_bytes = source_path.stat().st_size
+    if size_bytes == 0:
+        raise ValidationAppError("uploaded file is empty", code="AUDIO_PROBE_FAILED")
+    if size_bytes > settings.max_upload_bytes:
+        raise PayloadTooLargeError(
+            f"file exceeds the {settings.max_upload_mb}MB limit",
+            details={
+                "limit_mb": settings.max_upload_mb,
+                "size_mb": round(size_bytes / 1048576, 2),
+            },
+        )
+
+    checksum = _sha256_file(source_path)
+    existing = _find_owned_by_checksum(session, checksum, owner_id)
+    if existing is not None:
+        logger.info("audio asset deduplicated by checksum (%s)", checksum[:12])
+        return existing, False
+
+    target_dir = settings.audio_path / checksum[:2]
+    target_dir.mkdir(parents=True, exist_ok=True)
+    target = target_dir / f"{checksum}{ext}"
+    try:
+        os.replace(source_path, target)  # same volume: atomic rename
+    except OSError:  # pragma: no cover - cross-device fallback
+        shutil.copyfile(source_path, target)
+        source_path.unlink(missing_ok=True)
+    return _finalise_asset(
+        session,
+        target,
+        checksum=checksum,
+        ext=ext,
+        size_bytes=size_bytes,
+        filename=filename,
+        source_id=source_id,
+        title=title,
+        artist=artist,
+        owner_id=owner_id,
+    )
+
+
+def _finalise_asset(
+    session: Session,
+    target: Path,
+    *,
+    checksum: str,
+    ext: str,
+    size_bytes: int,
+    filename: str,
+    source_id: Optional[str],
+    title: Optional[str],
+    artist: Optional[str],
+    owner_id: Optional[str] = None,
+) -> Tuple[AudioAssetRecord, bool]:
+    """Probe, validate and register an audio file already in the store."""
+    settings = get_settings()
 
     probe = probe_audio(target)
     verify_decodable(target, probe.duration)
@@ -180,11 +297,12 @@ def ingest_audio(
 
     record = AudioAssetRecord(
         id=new_id(),
-        filename=(filename or target.name)[:255],
-        stored_path=str(target.relative_to(settings.storage_path)),
+        filename=sanitize_upload_filename(filename or target.name)[:255],
+        # forward slashes keep the row portable between Windows dev and Linux prod
+        stored_path=target.relative_to(settings.storage_path).as_posix(),
         mime=MIME_TYPES.get(ext, "application/octet-stream"),
         ext=ext,
-        size_bytes=len(data),
+        size_bytes=size_bytes,
         duration=round(probe.duration, 4),
         sample_rate=probe.sample_rate,
         channels=probe.channels,
@@ -197,31 +315,54 @@ def ingest_audio(
         source_id=source_id,
         analysis_json=json.dumps(probe.as_dict(), ensure_ascii=False),
     )
+    record.owner_id = owner_id if ownership.enforce() else None
     session.add(record)
     session.commit()
     return record, True
 
 
 def absolute_path(record: AudioAssetRecord) -> Path:
-    return get_settings().storage_path / record.stored_path
+    """Canonical path for an asset, guaranteed to stay inside the storage root.
+
+    `stored_path` is server-generated, but a corrupted or tampered row must not
+    turn into an arbitrary read/delete, so resolution goes through the shared
+    boundary check (V1.1-C.2.3.4.2). Missing files are allowed here because the
+    callers report their own 404/410; the parent boundary is still validated.
+    """
+    settings = get_settings()
+    return safe_resolve_storage_path(
+        settings.storage_path, record.stored_path, allow_missing=True
+    )
 
 
-def get_asset(session: Session, asset_id: str) -> AudioAssetRecord:
+def get_asset(
+    session: Session, asset_id: str, *, owner_id: Optional[str] = None
+) -> AudioAssetRecord:
     record = session.get(AudioAssetRecord, asset_id)
     if record is None:
         raise NotFoundError(
             f"audio asset {asset_id!r} not found", code="AUDIO_ASSET_NOT_FOUND"
         )
-    return record
+    # A different owner must look exactly like a missing asset (R.4.3 B2).
+    return ownership.assert_owned(
+        record, owner_id, code="AUDIO_ASSET_NOT_FOUND", message=f"audio asset {asset_id!r} not found"
+    )
 
 
 def list_assets(
-    session: Session, *, limit: int = 50, offset: int = 0, query: Optional[str] = None
+    session: Session,
+    *,
+    limit: int = 50,
+    offset: int = 0,
+    query: Optional[str] = None,
+    owner_id: Optional[str] = None,
 ) -> Tuple[List[AudioAssetRecord], int]:
     from sqlalchemy import func
 
     stmt = select(AudioAssetRecord)
     count_stmt = select(func.count()).select_from(AudioAssetRecord)
+    stmt = ownership.filter_query(stmt, AudioAssetRecord, owner_id)
+    count_stmt = ownership.filter_query(count_stmt, AudioAssetRecord, owner_id)
     if query:
         like = f"%{query.strip()}%"
         condition = AudioAssetRecord.filename.ilike(like) | AudioAssetRecord.title.ilike(like)
@@ -233,9 +374,11 @@ def list_assets(
     return rows, total
 
 
-def delete_asset(session: Session, asset_id: str) -> None:
-    record = get_asset(session, asset_id)
-    path = absolute_path(record)
+def delete_asset(session: Session, asset_id: str, *, owner_id: Optional[str] = None) -> None:
+    record = get_asset(session, asset_id, owner_id=owner_id)
+    # Resolve before the row disappears: a tampered stored_path must raise here
+    # rather than after the database row is already gone.
+    path = ensure_within(get_settings().storage_path, absolute_path(record))
     session.delete(record)
     session.commit()
     try:

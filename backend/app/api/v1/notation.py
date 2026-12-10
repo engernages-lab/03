@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from app.api.deps import current_owner_id
 from app.core.db import get_db
 from app.schemas.keyboard import KeyboardLayout
 from app.schemas.music_document import MusicDocument
@@ -39,8 +40,9 @@ def get_grid(
     divisions: int = Query(default=4, ge=1, le=16),
     layout_id: Optional[str] = Query(default=None),
     db: Session = Depends(get_db),
+    owner_id: Optional[str] = Depends(current_owner_id),
 ) -> GridViewModel:
-    document = repository.load_document(db, document_id)
+    document = repository.load_document(db, document_id, owner_id=owner_id)
     layout = _resolve_layout(document, layout_id, db)
     return compile_grid(document, layout, divisions)
 
@@ -51,8 +53,9 @@ def get_jianpu(
     layout_id: Optional[str] = Query(default=None),
     key_signature: Optional[str] = Query(default=None),
     db: Session = Depends(get_db),
+    owner_id: Optional[str] = Depends(current_owner_id),
 ) -> JianpuViewModel:
-    document = repository.load_document(db, document_id)
+    document = repository.load_document(db, document_id, owner_id=owner_id)
     layout = _resolve_layout(document, layout_id, db)
     return compile_jianpu(document, layout, key_signature)
 
@@ -63,11 +66,12 @@ def get_both(
     divisions: int = Query(default=4, ge=1, le=16),
     layout_id: Optional[str] = Query(default=None),
     db: Session = Depends(get_db),
+    owner_id: Optional[str] = Depends(current_owner_id),
 ) -> DualNotationResponse:
     """Both view models compiled from the same document (dual-format sync)."""
     from app.services import music_document as core
 
-    document = repository.load_document(db, document_id)
+    document = repository.load_document(db, document_id, owner_id=owner_id)
     layout = _resolve_layout(document, layout_id, db)
     return DualNotationResponse(
         document=document,
@@ -84,8 +88,9 @@ def export_grid_svg(
     layout_id: Optional[str] = Query(default=None),
     cell: int = Query(default=26, ge=12, le=64),
     db: Session = Depends(get_db),
+    owner_id: Optional[str] = Depends(current_owner_id),
 ) -> Response:
-    document = repository.load_document(db, document_id)
+    document = repository.load_document(db, document_id, owner_id=owner_id)
     layout = _resolve_layout(document, layout_id, db)
     view = compile_grid(document, layout, divisions)
     svg = render_grid_svg(view, cell)
@@ -101,8 +106,9 @@ def export_jianpu_text(
     document_id: str,
     layout_id: Optional[str] = Query(default=None),
     db: Session = Depends(get_db),
+    owner_id: Optional[str] = Depends(current_owner_id),
 ) -> Response:
-    document = repository.load_document(db, document_id)
+    document = repository.load_document(db, document_id, owner_id=owner_id)
     layout = _resolve_layout(document, layout_id, db)
     view = compile_jianpu(document, layout)
     text = render_jianpu_text(view)

@@ -13,7 +13,7 @@ from typing import Any, Dict, List, Optional
 from sqlalchemy.orm import Session
 
 from app.models.source import MusicSourcePermissionRecord, MusicSourceRecord, UnifiedTrackRecord
-from app.services import library
+from app.services import library, ownership
 
 
 class EligibilityStatus(str, Enum):
@@ -202,21 +202,32 @@ def evaluate(
 
 
 def evaluate_by_track_id(
-    session: Session, track_id: str, *, user_confirmed_rights: bool = False
+    session: Session,
+    track_id: str,
+    *,
+    user_confirmed_rights: bool = False,
+    owner_id: Optional[str] = None,
 ) -> EligibilityResult:
-    track = library.get_track(session, track_id)
+    """Verdict for one track, scoped to the caller (LIB.2 D3/D4).
+
+    A track the caller may not see is a 404 from :func:`library.get_track`, so
+    the endpoint cannot be used to probe for other users' private uploads.
+    """
+    track = library.get_track(session, track_id, owner_id=owner_id)
     return evaluate(session, track, user_confirmed_rights=user_confirmed_rights)
 
 
-def summarize_for_source(session: Session, source_id: str) -> Dict[str, Any]:
-    """Distribution of verdicts across a source's tracks (for the UI)."""
+def summarize_for_source(
+    session: Session, source_id: str, *, owner_id: Optional[str] = None
+) -> Dict[str, Any]:
+    """Distribution of verdicts across the tracks of a source the caller may see."""
     from sqlalchemy import select
 
-    tracks = list(
-        session.execute(
-            select(UnifiedTrackRecord).where(UnifiedTrackRecord.source_id == source_id)
-        ).scalars()
-    )
+    stmt = select(UnifiedTrackRecord).where(UnifiedTrackRecord.source_id == source_id)
+    clause = ownership.track_visible_clause(UnifiedTrackRecord, owner_id)
+    if clause is not None:
+        stmt = stmt.where(clause)
+    tracks = list(session.execute(stmt).scalars())
     counts: Dict[str, int] = {status.value: 0 for status in EligibilityStatus}
     for track in tracks:
         result = evaluate(session, track)

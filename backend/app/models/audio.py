@@ -30,9 +30,13 @@ class AudioAssetRecord(Base, TimestampMixin):
     title: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     artist: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     source_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True, index=True)
+    # Owner of this upload (R.4.3 B2). NULL means legacy/not attributable; with
+    # authentication enabled such a row is deliberately invisible to everyone.
+    owner_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True, index=True)
     analysis_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
     __table_args__ = (
         Index("ix_audio_assets_duration", "duration"),
         Index("ix_audio_assets_created", "created_at"),
     )
+

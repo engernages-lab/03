@@ -1,0 +1,552 @@
+# R.4.2 - Linux hashed lock installation verification.
+#
+# PURPOSE: prove that backend/requirements.lock and backend/requirements-dev.lock
+# install cleanly on Linux + CPython 3.12 with --require-hashes, that the
+# production environment contains no dev tooling, that a tampered hash is actually
+# rejected, and that the audio stack and the test suite really run there.
+#
+# SCOPE: verification only. No lock file, dependency version, Dockerfile or
+# application code is touched. Nothing is pushed to a registry, Railway is never
+# contacted, and the R.4.1-B.1 workflow is left alone.
+#
+# All Python logic lives in scripts/ci/r42_*.py so the steps stay readable and the
+# scripts can be validated locally.
+
+name: R4.2 linux hashed lock installation
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - ci/r4.2-linux-lock-install
+
+permissions:
+  contents: read
+
+concurrency:
+  group: r42-linux-lock-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  EVIDENCE: r42-evidence
+  TARGET_PYTHON: "3.12"
+  FIXTURE: ${{ github.workspace }}/tests/fixtures/melody.wav
+
+jobs:
+  verify:
+    name: Verify hashed lock installation on Linux
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Check out the verification branch
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+
+      - name: Install uv (pinned)
+        uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78
+        with:
+          version: "0.11.26"
+
+      - name: Prepare evidence directory
+        id: prepare
+        run: |
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/$EVIDENCE"
+          date -u +%Y-%m-%dT%H:%M:%SZ | tee "$GITHUB_WORKSPACE/$EVIDENCE/started-at.txt"
+          echo "started_at=$(cat "$GITHUB_WORKSPACE/$EVIDENCE/started-at.txt")" >> "$GITHUB_ENV"
+
+      - name: Environment fingerprint and Python 3.12 environments
+        run: |
+          set -uo pipefail
+          DIR="$GITHUB_WORKSPACE/$EVIDENCE"
+          LOG="$DIR/environment.log"
+          rc=0
+          {
+            echo "== runner =="
+            uname -a
+            echo "runner_os=${{ runner.os }} arch=${{ runner.arch }}"
+            echo "image_os=${ImageOS:-unknown} image_version=${ImageVersion:-unknown}"
+            sed -n '1,6p' /etc/os-release
+            echo "== cpu / memory =="
+            nproc
+            free -h
+            df -h /
+            echo "== uv =="
+            uv --version
+            echo "== python $TARGET_PYTHON =="
+            uv python install "$TARGET_PYTHON"
+            uv python find "$TARGET_PYTHON"
+            echo "== three isolated environments =="
+            uv venv --python "$TARGET_PYTHON" --seed .venv-production
+            uv venv --python "$TARGET_PYTHON" --seed .venv-development
+            uv venv --python "$TARGET_PYTHON" --seed .venv-audit
+            echo "production : $(.venv-production/bin/python --version)"
+            echo "development: $(.venv-development/bin/python --version)"
+            echo "audit      : $(.venv-audit/bin/python --version)"
+            echo "pip        : $(.venv-production/bin/python -m pip --version)"
+            echo "executable : $(.venv-production/bin/python -c 'import sys; print(sys.executable)')"
+          } > "$LOG" 2>&1 || rc=$?
+          tail -25 "$LOG"
+          if [ "$rc" -eq 0 ] && grep -q "Python 3\.12\." "$LOG"; then
+            echo "pass" > "$DIR/environment.status"
+          else
+            echo "fail:exit_$rc" > "$DIR/environment.status"
+            echo "::error title=environment::python 3.12 setup failed (exit $rc)"
+            rc=1
+          fi
+          exit "$rc"
+
+      - name: Production lock audit
+        if: always() && steps.prepare.outcome == 'success'
+        id: production_audit
+        run: |
+          set -uo pipefail
+          DIR="$GITHUB_WORKSPACE/$EVIDENCE"
+          LOG="$DIR/production-lock-audit.log"
+          if [ ! -x .venv-production/bin/python ]; then
+            echo "production venv missing" > "$LOG"
+            echo "fail:not_executed" > "$DIR/production-lock-audit.status"
+            echo "::error title=production-lock-audit::no virtualenv available"
+            exit 1
+          fi
+          rc=0
+          .venv-audit/bin/python scripts/ci/r42_lock_audit.py backend/requirements.lock \
+            --forbid pytest,pytest-asyncio,ruff,iniconfig,pluggy,pygments \
+            --json-out "$DIR/production-lock-audit.json" > "$LOG" 2>&1 || rc=$?
+          tail -30 "$LOG"
+          if [ "$rc" -eq 0 ] && grep -q "lock audit OK" "$LOG"; then
+            echo "pass" > "$DIR/production-lock-audit.status"
+          else
+            echo "fail:exit_$rc" > "$DIR/production-lock-audit.status"
+            echo "::error title=production-lock-audit::lock audit failed (exit $rc)"
+            rc=1
+          fi
+          exit "$rc"
+
+      - name: Production hashed installation
+        if: always()
+        run: |
+          set -uo pipefail
+          DIR="$GITHUB_WORKSPACE/$EVIDENCE"
+          LOG="$DIR/production-install.log"
+          if [ ! -x .venv-production/bin/python ]; then
+            echo "production venv missing" > "$LOG"
+            echo "fail:not_executed" > "$DIR/production-install.status"
+            echo "::error title=production-install::no virtualenv available"
+            exit 1
+          fi
+          START=$(date +%s)
+          rc=0
+          .venv-production/bin/python -m pip install --require-hashes --no-cache-dir \
+            -r backend/requirements.lock > "$LOG" 2>&1 || rc=$?
+          ELAPSED=$(( $(date +%s) - START ))
+          echo "install_exit=$rc install_seconds=$ELAPSED" | tee -a "$LOG"
+          echo "install_seconds=$ELAPSED" >> "$GITHUB_ENV"
+          tail -12 "$LOG"
+          if [ "$rc" -eq 0 ]; then
+            echo "pass" > "$DIR/production-install.status"
+          else
+            echo "fail:exit_$rc" > "$DIR/production-install.status"
+            echo "::error title=production-install::hashed install failed (exit $rc)"
+          fi
+          exit "$rc"
+
+      - name: Production pip check and freeze
+        if: always()
+        run: |
+          set -uo pipefail
+          DIR="$GITHUB_WORKSPACE/$EVIDENCE"
+          LOG="$DIR/production-pip-check.log"
+          if [ ! -x .venv-production/bin/python ]; then
+            echo "fail:not_executed" > "$DIR/production-pip-check.status"
+            echo "production venv missing" > "$LOG"
+            exit 1
+          fi
+          .venv-production/bin/python -m pip freeze > "$DIR/production-pip-freeze.txt" 2>/dev/null || true
+          rc=0
+          .venv-production/bin/python -m pip check > "$LOG" 2>&1 || rc=$?
+          cat "$LOG"
+          # basic-pitch is installed with --no-deps on purpose (the project runs the
+          # bundled ONNX graph), so pip check always reports its TensorFlow extra as
+          # missing. That single expected line is tolerated; anything else is a real
+          # conflict.
+          conflicts=$(grep -E "requires .* which is not installed|has requirement .* which is not installed" \
+                      "$LOG" | grep -v "basic-pitch" || true)
+          if [ "$rc" -eq 0 ]; then
+            echo "pass" > "$DIR/production-pip-check.status"
+          elif [ -z "$conflicts" ] && grep -q "basic-pitch" "$LOG"; then
+            echo "pass" > "$DIR/production-pip-check.status"
+            echo "note: only the expected basic-pitch -> tensorflow line is missing" | tee -a "$LOG"
+            rc=0
+          else
+            echo "fail:conflict" > "$DIR/production-pip-check.status"
+            echo "::error title=production-pip-check::dependency conflict detected"
+            echo "$conflicts" | tee -a "$LOG"
+            rc=1
+          fi
+          exit "$rc"
+
+      - name: Production isolation (no dev tooling)
+        if: always()
+        run: |
+          set -uo pipefail
+          DIR="$GITHUB_WORKSPACE/$EVIDENCE"
+          LOG="$DIR/production-isolation.log"
+          if [ ! -x .venv-production/bin/python ]; then
+            echo "fail:not_executed" > "$DIR/production-isolation.status"
+            echo "production venv missing" > "$LOG"
+            exit 1
+          fi
+          rc=0
+          {
+            for tool in pytest pytest-asyncio ruff; do
+              echo "== pip show $tool =="
+              if .venv-production/bin/python -m pip show "$tool" > /dev/null 2>&1; then
+                echo "PRESENT: $tool"
+              else
+                echo "absent: $tool"
+              fi
+            done
+            echo "== freeze scan =="
+            .venv-production/bin/python -m pip freeze \
+              | grep -iE "^(pytest|pytest-asyncio|ruff|iniconfig|pluggy|pygments)==" \
+              || echo "no dev tooling in freeze"
+          } > "$LOG" 2>&1 || rc=$?
+          cat "$LOG"
+          if grep -q "PRESENT:" "$LOG"; then
+            echo "fail:dev_tool_present" > "$DIR/production-isolation.status"
+            echo "::error title=production-isolation::dev tooling installed in the production environment"
+            rc=1
+          elif grep -qE "^(pytest|pytest-asyncio|ruff|iniconfig|pluggy|pygments)==" "$LOG"; then
+            echo "fail:dev_tool_in_freeze" > "$DIR/production-isolation.status"
+            echo "::error title=production-isolation::dev tooling present in pip freeze"
+            rc=1
+          else
+            echo "pass" > "$DIR/production-isolation.status"
+          fi
+          exit "$rc"
+
+      - name: Development lock audit
+        if: always()
+        run: |
+          set -uo pipefail
+          DIR="$GITHUB_WORKSPACE/$EVIDENCE"
+          LOG="$DIR/development-lock-audit.log"
+          if [ ! -x .venv-audit/bin/python ]; then
+            echo "fail:not_executed" > "$DIR/development-lock-audit.status"
+            echo "audit venv missing" > "$LOG"
+            exit 1
+          fi
+          rc=0
+          .venv-audit/bin/python scripts/ci/r42_dev_lock_audit.py \
+            --json-out "$DIR/development-lock-audit.json" > "$LOG" 2>&1 || rc=$?
+          tail -30 "$LOG"
+          if [ "$rc" -eq 0 ] && grep -q "dev lock audit OK" "$LOG"; then
+            echo "pass" > "$DIR/development-lock-audit.status"
+          else
+            echo "fail:exit_$rc" > "$DIR/development-lock-audit.status"
+            echo "::error title=development-lock-audit::dev lock is not a complete environment"
+            rc=1
+          fi
+          exit "$rc"
+
+      - name: Development hashed installation
+        if: always()
+        run: |
+          set -uo pipefail
+          DIR="$GITHUB_WORKSPACE/$EVIDENCE"
+          LOG="$DIR/development-install.log"
+          if [ ! -x .venv-development/bin/python ]; then
+            echo "fail:not_executed" > "$DIR/development-install.status"
+            echo "development venv missing" > "$LOG"
+            exit 1
+          fi
+          START=$(date +%s)
+          rc=0
+          .venv-development/bin/python -m pip install --require-hashes --no-cache-dir \
+            -r backend/requirements-dev.lock > "$LOG" 2>&1 || rc=$?
+          ELAPSED=$(( $(date +%s) - START ))
+          echo "install_exit=$rc install_seconds=$ELAPSED" | tee -a "$LOG"
+          echo "dev_install_seconds=$ELAPSED" >> "$GITHUB_ENV"
+          tail -12 "$LOG"
+          if [ "$rc" -eq 0 ]; then
+            echo "pass" > "$DIR/development-install.status"
+          else
+            echo "fail:exit_$rc" > "$DIR/development-install.status"
+            echo "::error title=development-install::hashed install failed (exit $rc)"
+          fi
+          exit "$rc"
+
+      - name: Development tooling check
+        if: always()
+        run: |
+          set -uo pipefail
+          DIR="$GITHUB_WORKSPACE/$EVIDENCE"
+          LOG="$DIR/development-tools.log"
+          if [ ! -x .venv-development/bin/python ]; then
+            echo "fail:not_executed" > "$DIR/development-tools.status"
+            echo "development venv missing" > "$LOG"
+            exit 1
+          fi
+          rc=0
+          {
+            echo "== pytest =="
+            .venv-development/bin/python -m pytest --version
+            echo "== ruff =="
+            .venv-development/bin/python -m ruff --version
+            echo "== pip check =="
+            .venv-development/bin/python -m pip check || echo "pip check: only the expected basic-pitch line"
+            echo "== installed distributions =="
+            .venv-development/bin/python -m pip freeze | wc -l
+          } > "$LOG" 2>&1 || rc=$?
+          cat "$LOG"
+          if [ "$rc" -eq 0 ] && grep -qE "pytest [0-9]" "$LOG" && grep -qE "ruff [0-9]" "$LOG"; then
+            echo "pass" > "$DIR/development-tools.status"
+          else
+            echo "fail:exit_$rc" > "$DIR/development-tools.status"
+            echo "::error title=development-tools::dev tooling unusable (exit $rc)"
+            rc=1
+          fi
+          exit "$rc"
+
+      - name: Hash verification negative test
+        if: always()
+        run: |
+          set -uo pipefail
+          DIR="$GITHUB_WORKSPACE/$EVIDENCE"
+          LOG="$DIR/hash-negative-test.log"
+          PIPLOG="$DIR/hash-negative-pip.log"
+          if [ ! -x .venv-audit/bin/python ]; then
+            echo "fail:not_executed" > "$DIR/hash-negative-test.status"
+            echo "audit venv missing" > "$LOG"
+            exit 1
+          fi
+          rc=0
+          {
+            echo "== replace every hash of the first package in a copy =="
+            .venv-audit/bin/python scripts/ci/r42_hash_tamper.py \
+              backend/requirements.lock "$DIR/tampered-requirements.lock" \
+              --json-out "$DIR/tamper.json"
+            [ -s "$DIR/tamper.json" ] || { echo "PROBLEM: tamper.json was not produced"; exit 10; }
+            PKG=$(.venv-audit/bin/python -c \
+              "import json;print(json.load(open('$DIR/tamper.json'))['package'])" || true)
+            [ -n "$PKG" ] || { echo "PROBLEM: the tampered package name is empty"; exit 10; }
+            echo "tampered package: $PKG"
+            echo "== original lock must stay untouched =="
+            sha256sum backend/requirements.lock
+            echo "== installing the tampered copy must fail =="
+            uv venv --python "$TARGET_PYTHON" --seed .venv-negative
+            set +e
+            .venv-negative/bin/python -m pip install --require-hashes --no-cache-dir \
+              -r "$DIR/tampered-requirements.lock" > "$PIPLOG" 2>&1
+            NEG_RC=$?
+            set -e
+            echo "negative_install_exit=$NEG_RC"
+            echo "== pip output =="
+            tail -20 "$PIPLOG"
+            echo "== classify the failure =="
+            if [ "$NEG_RC" -eq 0 ]; then
+              echo "PROBLEM: pip accepted a tampered hash"
+              exit 6
+            fi
+            if grep -qiE "could not find a version|no matching distribution|temporary failure in name resolution|connection (reset|refused)|network is unreachable" "$PIPLOG"; then
+              echo "PROBLEM: the failure looks like a network/resolution error, not a hash rejection"
+              exit 7
+            fi
+            if ! grep -qi "hash" "$PIPLOG"; then
+              echo "PROBLEM: the failure does not mention hashes"
+              exit 8
+            fi
+            if ! grep -qi "$PKG" "$PIPLOG"; then
+              echo "PROBLEM: the failure does not name the tampered package"
+              exit 9
+            fi
+            echo "hash rejection confirmed for $PKG"
+          } > "$LOG" 2>&1 || rc=$?
+          sha256sum backend/requirements.lock >> "$LOG"
+          tail -30 "$LOG"
+          if [ "$rc" -eq 0 ] \
+             && grep -q "hash rejection confirmed" "$LOG" \
+             && ! grep -qE "negative_install_exit=0$" "$LOG"; then
+            echo "pass" > "$DIR/hash-negative-test.status"
+          else
+            echo "fail:exit_$rc" > "$DIR/hash-negative-test.status"
+            echo "::error title=hash-negative-test::pip did not reject the tampered hash (exit $rc)"
+            rc=1
+          fi
+          exit "$rc"
+
+      - name: Model package Bash strict-mode self-tests
+        if: always()
+        run: |
+          set -uo pipefail
+          DIR="$GITHUB_WORKSPACE/$EVIDENCE"
+          # The probe is exercised under bash -e with stubbed interpreters and
+          # fault injection before it is trusted with the real environments.
+          PYTHON_BIN="$GITHUB_WORKSPACE/.venv-audit/bin/python" \
+            bash scripts/ci/test_r42_model_package_probe.sh \
+            | tee "$DIR/model-package-selftest.log"
+
+      - name: Basic Pitch pin, installation and post-install dependency check
+        if: always()
+        run: |
+          set -uo pipefail
+          # One implementation, tested above: pin check, install, version, import,
+          # bundled model and post-install pip check for both environments.
+          bash scripts/ci/r42_model_package_probe.sh \
+            --evidence "$GITHUB_WORKSPACE/$EVIDENCE" \
+            --workspace "$GITHUB_WORKSPACE"
+
+      - name: Linux audio dependencies
+        if: always()
+        run: |
+          set -uo pipefail
+          DIR="$GITHUB_WORKSPACE/$EVIDENCE"
+          LOG="$DIR/audio-dependencies.log"
+          if [ ! -x .venv-production/bin/python ]; then
+            echo "fail:not_executed" > "$DIR/audio-dependencies.status"
+            echo "production venv missing" > "$LOG"
+            exit 1
+          fi
+          rc=0
+          .venv-production/bin/python scripts/ci/r42_audio_probe.py --fixture "$FIXTURE" \
+            > "$LOG" 2>&1 || rc=$?
+          cat "$LOG"
+          if [ "$rc" -eq 0 ] && grep -q "audio probe OK" "$LOG"; then
+            echo "pass" > "$DIR/audio-dependencies.status"
+          else
+            echo "fail:exit_$rc" > "$DIR/audio-dependencies.status"
+            echo "::error title=audio-dependencies::audio stack unusable on Linux (exit $rc)"
+          fi
+          exit "$rc"
+
+      - name: Basic Pitch inference from the production environment
+        if: always()
+        run: |
+          set -uo pipefail
+          DIR="$GITHUB_WORKSPACE/$EVIDENCE"
+          LOG="$DIR/basic-pitch-inference.log"
+          if [ ! -x .venv-production/bin/python ]; then
+            echo "fail:not_executed" > "$DIR/inference.status"
+            echo "production venv missing" > "$LOG"
+            exit 1
+          fi
+          rc=0
+          .venv-production/bin/python scripts/ci/r42_inference_probe.py --fixture "$FIXTURE" \
+            > "$LOG" 2>&1 || rc=$?
+          cat "$LOG"
+          if [ "$rc" -eq 0 ] && grep -q "inference OK" "$LOG"; then
+            echo "pass" > "$DIR/inference.status"
+          else
+            echo "fail:exit_$rc" > "$DIR/inference.status"
+            echo "::error title=inference::Basic Pitch inference failed (exit $rc)"
+          fi
+          exit "$rc"
+
+      - name: Full backend test suite in the development environment
+        if: always()
+        run: |
+          set -uo pipefail
+          DIR="$GITHUB_WORKSPACE/$EVIDENCE"
+          LOG="$DIR/backend-tests.log"
+          if [ ! -x .venv-development/bin/python ]; then
+            echo "fail:not_executed" > "$DIR/backend-tests.status"
+            echo "development venv missing" > "$LOG"
+            exit 1
+          fi
+          rc=0
+          # Only one -q is used here: pytest.ini's addopts already carries -q,
+          # so an extra -q would combine into -qq (verbosity -2), which makes
+          # pytest suppress the "N passed" summary line entirely (see
+          # TerminalReporter.summary_stats: `if self.verbosity < -1: return`).
+          ( cd backend && "$GITHUB_WORKSPACE/.venv-development/bin/python" -m pytest \
+              -p no:cacheprovider --basetemp=/tmp/pytest-r42 tests ) > "$LOG" 2>&1 || rc=$?
+          tail -20 "$LOG"
+          if [ "$rc" -eq 0 ] && grep -qE "[0-9]+ passed" "$LOG"; then
+            echo "pass" > "$DIR/backend-tests.status"
+          elif [ "$rc" -eq 0 ]; then
+            # pytest exited 0 but no summary line: either everything was
+            # skipped (output like "N skipped") or verbosity swallowed it.
+            # Do not fabricate a pass - record it and let the summary row show it.
+            if grep -qE "[0-9]+ skipped" "$LOG"; then
+              echo "fail:all_skipped" > "$DIR/backend-tests.status"
+              echo "::error title=backend-tests::pytest reported only skipped tests"
+            else
+              echo "fail:no_summary" > "$DIR/backend-tests.status"
+              echo "::error title=backend-tests::pytest exit 0 but no summary line in the log"
+            fi
+            rc=1
+          else
+            echo "fail:exit_$rc" > "$DIR/backend-tests.status"
+            echo "::error title=backend-tests::pytest failed (exit $rc)"
+          fi
+          exit "$rc"
+
+      - name: Dependency security audit
+        if: always()
+        run: |
+          set -uo pipefail
+          DIR="$GITHUB_WORKSPACE/$EVIDENCE"
+          LOG="$DIR/security-audit.log"
+          if [ ! -x .venv-audit/bin/python ]; then
+            echo "fail:not_executed" > "$DIR/security-audit.status"
+            echo "audit venv missing" > "$LOG"
+            exit 1
+          fi
+          rc=0
+          {
+            echo "== install pinned pip-audit (audit env only) =="
+            uv pip install --python .venv-audit/bin/python "pip-audit==2.9.0"
+            echo "== audit the two lock files with OSV enrichment =="
+            .venv-audit/bin/python scripts/ci/python_audit.py \
+              --lock production backend/requirements.lock \
+              --lock development backend/requirements-dev.lock \
+              --out "$DIR/security" \
+              --audit-cmd "$GITHUB_WORKSPACE/.venv-audit/bin/pip-audit" \
+              --enrich \
+              --python-version "$TARGET_PYTHON" || true
+            echo "== gate on the audit summary =="
+            .venv-audit/bin/python scripts/ci/r42_security_summary.py \
+              "$DIR/security" "$DIR"
+          } > "$LOG" 2>&1 || rc=$?
+          tail -40 "$LOG"
+          if [ "$rc" -eq 0 ] && [ -s "$DIR/security-summary.json" ]; then
+            echo "pass" > "$DIR/security-audit.status"
+          else
+            echo "fail:exit_$rc" > "$DIR/security-audit.status"
+            echo "::error title=security-audit::audit failed or found blocking advisories (exit $rc)"
+            rc=1
+          fi
+          exit "$rc"
+
+      - name: Fill missing status files
+        if: always()
+        run: |
+          set -uo pipefail
+          DIR="$GITHUB_WORKSPACE/$EVIDENCE"
+          for name in environment production-lock-audit production-install production-pip-check \
+                      production-isolation development-lock-audit development-install \
+                      development-tools hash-negative-test audio-dependencies inference \
+                      backend-tests security-audit model-package; do
+            if [ ! -s "$DIR/$name.status" ]; then
+              echo "fail:not_executed" > "$DIR/$name.status"
+              echo "recorded not_executed for $name"
+            fi
+          done
+          ls -1 "$DIR"/*.status
+
+      - name: Summarise the evidence
+        if: always()
+        run: |
+          set -uo pipefail
+          # The registry lives in scripts/ci/r42_summary.py: fourteen status files,
+          # one authority. Missing, empty, SKIP and fail:* all fail the job.
+          python3 scripts/ci/r42_summary.py "$GITHUB_WORKSPACE/$EVIDENCE"
+
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: r42-linux-lock-evidence-${{ github.run_id }}
+          path: r42-evidence/
+          if-no-files-found: warn
+          retention-days: 30

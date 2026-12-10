@@ -6,13 +6,14 @@ edit operations here, which keeps both notations derived from one source.
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import List, Optional
 
 from fastapi import APIRouter, Body, Depends, File, Query, Response, UploadFile, status
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from app.api.deps import current_owner_id
 from app.core.db import get_db
 from app.core.errors import PayloadTooLargeError, ValidationAppError
 from app.schemas.common import Page
@@ -96,14 +97,24 @@ def list_documents(
     offset: int = Query(default=0, ge=0),
     q: Optional[str] = Query(default=None, max_length=120),
     db: Session = Depends(get_db),
+    owner_id: Optional[str] = Depends(current_owner_id),
 ) -> Page[DocumentSummary]:
-    records, total = repository.list_documents(db, limit=limit, offset=offset, query=q)
-    items = [_summary(repository.load_document(db, record.id)) for record in records]
+    records, total = repository.list_documents(
+        db, limit=limit, offset=offset, query=q, owner_id=owner_id
+    )
+    items = [
+        _summary(repository.load_document(db, record.id, owner_id=owner_id))
+        for record in records
+    ]
     return Page(items=items, total=total, limit=limit, offset=offset)
 
 
 @router.post("", response_model=MusicDocument, status_code=status.HTTP_201_CREATED)
-def create_document(payload: CreateDocumentRequest, db: Session = Depends(get_db)) -> MusicDocument:
+def create_document(
+    payload: CreateDocumentRequest,
+    db: Session = Depends(get_db),
+    owner_id: Optional[str] = Depends(current_owner_id),
+) -> MusicDocument:
     from app.schemas.music_document import empty_document
 
     document = empty_document(
@@ -115,13 +126,15 @@ def create_document(payload: CreateDocumentRequest, db: Session = Depends(get_db
         keyboard_layout=payload.layout,
     )
     core.reindex(document)
-    repository.save_document(db, document)
+    repository.save_document(db, document, owner_id=owner_id)
     return document
 
 
 @router.post("/import", response_model=MusicDocument, status_code=status.HTTP_201_CREATED)
 async def import_document(
-    file: UploadFile = File(...), db: Session = Depends(get_db)
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    owner_id: Optional[str] = Depends(current_owner_id),
 ) -> MusicDocument:
     raw = await file.read()
     if len(raw) > 8 * 1024 * 1024:
@@ -130,18 +143,25 @@ async def import_document(
     # Importing always allocates a fresh id so the original is never overwritten.
     document.document_id = new_id()
     core.reindex(document)
-    repository.save_document(db, document)
+    repository.save_document(db, document, owner_id=owner_id)
     return document
 
 
 @router.get("/{document_id}", response_model=MusicDocument)
-def get_document(document_id: str, db: Session = Depends(get_db)) -> MusicDocument:
-    return repository.load_document(db, document_id)
+def get_document(
+    document_id: str,
+    db: Session = Depends(get_db),
+    owner_id: Optional[str] = Depends(current_owner_id),
+) -> MusicDocument:
+    return repository.load_document(db, document_id, owner_id=owner_id)
 
 
 @router.put("/{document_id}", response_model=MusicDocument)
 def replace_document(
-    document_id: str, payload: dict = Body(...), db: Session = Depends(get_db)
+    document_id: str,
+    payload: dict = Body(...),
+    db: Session = Depends(get_db),
+    owner_id: Optional[str] = Depends(current_owner_id),
 ) -> MusicDocument:
     document = MusicDocument.model_validate(payload)
     if document.document_id != document_id:
@@ -149,15 +169,18 @@ def replace_document(
             "path document_id does not match payload document_id", code="DOCUMENT_ID_MISMATCH"
         )
     core.reindex(document)
-    repository.save_document(db, document)
+    repository.save_document(db, document, owner_id=owner_id)
     return document
 
 
 @router.patch("/{document_id}", response_model=MusicDocument)
 def update_document(
-    document_id: str, payload: UpdateDocumentRequest, db: Session = Depends(get_db)
+    document_id: str,
+    payload: UpdateDocumentRequest,
+    db: Session = Depends(get_db),
+    owner_id: Optional[str] = Depends(current_owner_id),
 ) -> MusicDocument:
-    document = repository.load_document(db, document_id)
+    document = repository.load_document(db, document_id, owner_id=owner_id)
     if payload.title is not None:
         document.title = payload.title
     if payload.artist is not None:
@@ -178,43 +201,58 @@ def update_document(
             payload.notation_settings
         )
     core.reindex(document)
-    repository.save_document(db, document)
+    repository.save_document(db, document, owner_id=owner_id)
     return document
 
 
 @router.delete("/{document_id}", status_code=status.HTTP_204_NO_CONTENT, response_class=Response)
-def delete_document(document_id: str, db: Session = Depends(get_db)) -> Response:
-    repository.delete_document(db, document_id)
+def delete_document(
+    document_id: str,
+    db: Session = Depends(get_db),
+    owner_id: Optional[str] = Depends(current_owner_id),
+) -> Response:
+    repository.delete_document(db, document_id, owner_id=owner_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.post("/{document_id}/duplicate", response_model=MusicDocument, status_code=status.HTTP_201_CREATED)
-def duplicate_document(document_id: str, db: Session = Depends(get_db)) -> MusicDocument:
-    document = repository.load_document(db, document_id)
+def duplicate_document(
+    document_id: str,
+    db: Session = Depends(get_db),
+    owner_id: Optional[str] = Depends(current_owner_id),
+) -> MusicDocument:
+    document = repository.load_document(db, document_id, owner_id=owner_id)
     clone = document.model_copy(deep=True)
     clone.document_id = new_id()
     clone.title = f"{document.title} 副本"
-    clone.created_at = clone.updated_at = datetime.now(timezone.utc)
+    clone.created_at = clone.updated_at = datetime.now(UTC)
     for event in clone.events:
         event.event_id = new_id()
     core.reindex(clone)
-    repository.save_document(db, clone)
+    repository.save_document(db, clone, owner_id=owner_id)
     return clone
 
 
 @router.post("/{document_id}/edits", response_model=EditResult)
 def apply_edits(
-    document_id: str, payload: EditBatchRequest, db: Session = Depends(get_db)
+    document_id: str,
+    payload: EditBatchRequest,
+    db: Session = Depends(get_db),
+    owner_id: Optional[str] = Depends(current_owner_id),
 ) -> EditResult:
-    document = repository.load_document(db, document_id)
+    document = repository.load_document(db, document_id, owner_id=owner_id)
     result = apply_operations(document, payload.operations)
-    repository.save_document(db, result.document)
+    repository.save_document(db, result.document, owner_id=owner_id)
     return result
 
 
 @router.get("/{document_id}/summary")
-def document_summary(document_id: str, db: Session = Depends(get_db)) -> dict:
-    document = repository.load_document(db, document_id)
+def document_summary(
+    document_id: str,
+    db: Session = Depends(get_db),
+    owner_id: Optional[str] = Depends(current_owner_id),
+) -> dict:
+    document = repository.load_document(db, document_id, owner_id=owner_id)
     return {
         **_summary(document).model_dump(mode="json"),
         "findings": core.validate_document(document),
@@ -227,8 +265,9 @@ def export_document(
     document_id: str,
     format: str = Query(default="json", pattern="^(json|pocket)$"),
     db: Session = Depends(get_db),
+    owner_id: Optional[str] = Depends(current_owner_id),
 ) -> Response:
-    document = repository.load_document(db, document_id)
+    document = repository.load_document(db, document_id, owner_id=owner_id)
     payload = document_to_dict(document)
     if format == "pocket":
         payload = {"pocketscore": True, "version": document.schema_version, "document": payload}

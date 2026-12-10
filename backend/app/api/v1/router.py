@@ -8,6 +8,7 @@ from fastapi import APIRouter
 
 from app.api.v1 import (
     audio,
+    auth_api,
     documents,
     eligibility,
     health,
@@ -23,6 +24,7 @@ from app.api.v1 import (
 api_router = APIRouter()
 
 api_router.include_router(health.router, prefix="/health", tags=["system"])
+api_router.include_router(auth_api.router, prefix="/auth", tags=["auth"])
 api_router.include_router(documents.router, prefix="/documents", tags=["music-document"])
 api_router.include_router(keyboard.router, prefix="/keyboard-layouts", tags=["keyboard"])
 api_router.include_router(midi.router, prefix="/midi", tags=["midi"])

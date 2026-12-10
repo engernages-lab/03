@@ -54,13 +54,39 @@ test("导入本地音乐 → 播放 → 检查扒谱资格 → 进入分析输�
   await expect(player).toHaveAttribute("src", /\/api\/v1\/audio\/assets\/.*\/stream/, { timeout: 15_000 });
 
   // 3. eligibility check on the transcription page
+  // The <select> element is always rendered, but its <option>s only appear once
+  // the tracks query resolves. Waiting for the model badge is not enough - it
+  // belongs to a different query - so wait for the tracks response AND for the
+  // option list itself before reading it.
+  const tracksResponse = page.waitForResponse(
+    (response) => response.url().includes("/api/v1/library/tracks") && response.request().method() === "GET",
+    { timeout: 30_000 },
+  );
   await page.goto("/transcription");
   await expect(page.getByText(/AI 扒谱模型已就绪|扒谱模型未就绪/)).toBeVisible();
 
+  const tracks = await tracksResponse;
+  const tracksStatus = tracks.status();
+  const tracksBody = (await tracks.json().catch(() => ({}))) as { items?: unknown[] };
+  const trackCount = Array.isArray(tracksBody.items) ? tracksBody.items.length : -1;
+
   const select = page.locator("select").first();
+  await expect
+    .poll(async () => select.locator("option").count(), { timeout: 30_000 })
+    .toBeGreaterThan(1);
+
   const options = await select.locator("option").allTextContents();
   const localOption = options.find((option) => option.includes("(local)"));
-  expect(localOption, "local track should be selectable for eligibility").toBeTruthy();
+  expect(
+    localOption,
+    [
+      "local track should be selectable for eligibility",
+      `tracks API HTTP ${tracksStatus}`,
+      `items=${trackCount}`,
+      `options=${options.length}`,
+      `first options=${JSON.stringify(options.slice(0, 4))}`,
+    ].join(" | "),
+  ).toBeTruthy();
   await select.selectOption({ label: localOption! });
 
   // 4. the verdict is shown with per-permission breakdown

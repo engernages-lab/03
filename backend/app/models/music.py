@@ -58,6 +58,8 @@ class MusicDocumentRecord(Base, TimestampMixin):
     keyboard_layout_json: Mapped[str] = mapped_column(Text, nullable=False)
     notation_settings_json: Mapped[str] = mapped_column(Text, nullable=False)
     source_metadata_json: Mapped[str] = mapped_column(Text, nullable=False)
+    # Owner of this score (R.4.3 B2); see app.services.ownership for the rules.
+    owner_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True, index=True)
 
     tracks: Mapped[List["MusicTrackRecord"]] = relationship(
         back_populates="document", cascade="all, delete-orphan", order_by="MusicTrackRecord.position"
@@ -114,6 +116,8 @@ class MusicEventRecord(Base):
     kind: Mapped[str] = mapped_column(String(8), default="note", nullable=False)
     chord_id: Mapped[Optional[str]] = mapped_column(String(48), nullable=True)
     tie_group: Mapped[Optional[str]] = mapped_column(String(48), nullable=True)
+    # V1.1-A: model confidence for transcribed notes (NULL for manual/MIDI)
+    confidence: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
 
     document: Mapped[MusicDocumentRecord] = relationship(back_populates="events")
 
@@ -123,3 +127,4 @@ class MusicEventRecord(Base):
         Index("ix_music_events_document_pitch", "document_id", "pitch"),
         Index("ix_music_events_document_track", "document_id", "track_id"),
     )
+

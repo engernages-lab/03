@@ -26,6 +26,7 @@ from app.models.source import (
     UnifiedPlaylistRecord,
     UnifiedTrackRecord,
 )
+from app.models.user import AuthSessionRecord, UserRecord
 
 __all__ = [
     "IdMixin", "TimestampMixin", "utcnow",
@@ -35,4 +36,5 @@ __all__ = [
     "MusicSourceRecord", "PlaybackHistoryRecord", "PlaylistTrackRecord",
     "TranscriptionJobRecord", "UnifiedAlbumRecord", "UnifiedArtistRecord",
     "UnifiedPlaylistRecord", "UnifiedTrackRecord",
+    "AuthSessionRecord", "UserRecord",
 ]

@@ -1,0 +1,45 @@
+{
+  "project": "PocketScore AI",
+  "phase": "V1.1-C.2.3.4.3-python-audit",
+  "commit": "56a713abd19d5aceac75913b7ab8921beb131529",
+  "generated_at": "2026-11-29T05:47:22Z",
+  "python_target": "3.11 (uv pip compile --python-version 3.11 --python-platform linux)",
+  "python_driver": "3.9.13",
+  "platform": "Windows-10-10.0.26200-SP0",
+  "audit_tool": ".audit\\venv311\\Scripts\\pip-audit.exe",
+  "audit_tool_version": "pip-audit 2.9.0",
+  "uv_version": "uv 0.11.26 (396ef7ce4 2026-06-30 x86_64-pc-windows-msvc)",
+  "vulnerability_source": "OSV (pip-audit --vulnerability-service osv, batched)",
+  "scopes": [
+    {
+      "name": "production",
+      "lock": "D:\\AI\u6252\u8c31\u5de5\u5177\\.audit\\final\\prod.lock",
+      "scan_status": "COMPLETED",
+      "scanner_exit_code": 1,
+      "seconds": 13.4
+    },
+    {
+      "name": "model",
+      "lock": "D:\\AI\u6252\u8c31\u5de5\u5177\\.audit\\final\\model.lock",
+      "scan_status": "COMPLETED",
+      "scanner_exit_code": 1,
+      "seconds": 5.4
+    },
+    {
+      "name": "development",
+      "lock": "D:\\AI\u6252\u8c31\u5de5\u5177\\.audit\\final\\dev.lock",
+      "scan_status": "COMPLETED",
+      "scanner_exit_code": 1,
+      "seconds": 3.0
+    },
+    {
+      "name": "combined",
+      "lock": "D:\\AI\u6252\u8c31\u5de5\u5177\\.audit\\final\\combined.lock",
+      "scan_status": "COMPLETED",
+      "scanner_exit_code": 1,
+      "seconds": 2.2
+    }
+  ],
+  "scan_status": "COMPLETED",
+  "vulnerability_status": "BLOCKING_FINDINGS"
+}

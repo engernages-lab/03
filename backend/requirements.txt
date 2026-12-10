@@ -1,27 +1,46 @@
 # PocketScore AI - backend runtime dependencies
-# Target interpreter: CPython 3.9 (verified on 3.9.13).
-# Ranges are deliberately permissive so the resolver never backtracks on a
-# Python 3.9 index; every package below has a py3.9-compatible release.
+# Target interpreter: CPython 3.12 (R.2 decision).  The Docker base image switch
+# from 3.11 to 3.12 lands in R.4; every pin below is installable on both, so the
+# image keeps building until then.
+#
+# R.2 (2026-11-29) - security remediation:
+#   fastapi        0.115.x -> 0.162.5   (starlette 1.x, 7 advisories closed)
+#   starlette      0.46.2  -> 1.7.0     (now pinned explicitly, not transitive)
+#   pydantic       2.9.x   -> 2.14.x
+#   uvicorn        0.30.x  -> 0.55.x
+#   cryptography   44.0.3  -> 50.0.2    (6 advisories closed)
+#   setuptools     unpinned -> <81      (resampy 0.4.2 still imports pkg_resources)
+#   pytest / pytest-asyncio moved to requirements-dev.txt
+#
+# The transcription model itself lives in requirements-model.txt: on Linux +
+# Python 3.x `pip install basic-pitch` would pull TensorFlow (~600 MB) even though
+# this project runs the ONNX graph. Installing it with --no-deps and listing its
+# non-TensorFlow closure here keeps the image lean and deterministic.
 
 # --- Web framework / API ---
-fastapi>=0.110,<0.116
-uvicorn[standard]>=0.29,<0.31
-python-multipart>=0.0.9
+# FastAPI 0.162.5 declares starlette>=0.46 with no upper bound, so starlette is
+# pinned explicitly to the security-fixed 1.7.0 line (R.1.1 verified this pair).
+# Exact pins for the three security-critical packages: a patch bump must be
+# re-verified with the full suite before it is accepted.
+fastapi==0.162.5
+starlette==1.7.0
+uvicorn[standard]>=0.55,<0.56
+python-multipart>=0.0.18
 
 # --- Data / validation ---
-pydantic>=2.7,<2.10
-pydantic-settings>=2.2,<2.6
+pydantic>=2.14,<2.15
+pydantic-settings>=2.6,<3
 SQLAlchemy>=2.0,<2.1
-# SQLAlchemy pulls greenlet; 3.3+ dropped cp39 wheels, so a fresh install on
-# Python 3.9 would try to compile it. Keep the range inside the wheel set.
-greenlet>=3.0,<3.3
+# SQLAlchemy pulls greenlet; 3.3+ is required for the 3.12 wheel set (the old
+# `<3.3` cap existed only because Python 3.9 had no cp39 wheel for 3.3+).
+greenlet>=3.3,<4
 alembic>=1.13,<1.14
 
 # --- HTTP client (music source adapters, token exchange) ---
 httpx>=0.27,<0.28
 
 # --- Secrets at rest / Apple Music ES256 developer tokens ---
-cryptography>=42,<45
+cryptography==50.0.2
 
 # --- Audio metadata (ID3 / Vorbis / MP4 tags + embedded artwork) ---
 mutagen>=1.47,<1.48
@@ -29,21 +48,30 @@ mutagen>=1.47,<1.48
 # --- MIDI parsing ---
 mido>=1.3,<2
 pretty_midi>=0.2.10,<0.3
-# music21 9.x dropped Python 3.9; 8.x is the newest line that supports it.
+# music21 9.x changed the MIDI parser surface; staying on 8.x keeps this R.2
+# change scoped to security. Revisiting it is a separate, verified upgrade.
 music21>=8.3,<9
 
-# --- Audio DSP / preprocessing ---
-numpy>=1.23,<1.27
-librosa>=0.10.1,<0.11
+# --- Audio DSP / preprocessing (pinned to the versions verified in R.1.1) ---
+numpy>=1.26.4,<1.27
+librosa>=0.10.2,<0.11
 soundfile>=0.12,<0.13
 imageio-ffmpeg>=0.4.9,<0.6
 
-# --- Audio transcription model (A.10) ---
-# Basic Pitch (ICASSP 2022, Apache-2.0). On Windows + Python < 3.11 the package
-# resolves onnxruntime instead of TensorFlow; on other platforms it wants TF.
-basic-pitch>=0.4,<0.5
-onnxruntime>=1.16,<2
+# --- Basic Pitch runtime closure (model package installed separately) --------
+# These are basic-pitch 0.4.0's non-TensorFlow dependencies; without them the
+# `--no-deps` install would import-fail inside the container.
+mir-eval>=0.6,<0.8
+resampy>=0.4.2,<0.4.3
+scikit-learn>=1.0
+scipy>=1.14.1,<1.15
+typing-extensions>=4.6
 
-# --- Test tooling ---
-pytest>=8,<9
-pytest-asyncio>=0.23,<0.24
+# --- ONNX inference runtime (the container's only model backend) -------------
+onnxruntime>=1.32,<2
+
+# --- Build/runtime shim ------------------------------------------------------
+# resampy 0.4.2 does `import pkg_resources`, which setuptools removed in 81.
+# Pinning here (not only in the image) keeps every environment - local, CI and
+# the container - able to import the transcription stack.
+setuptools>=68,<81

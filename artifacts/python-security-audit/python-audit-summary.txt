@@ -1,0 +1,28 @@
+PocketScore AI - Python dependency audit
+generated: 2026-11-29T05:47:22Z
+scan_status: COMPLETED
+vulnerability_status: BLOCKING_FINDINGS
+
+scope         scan          vulns        packages  findings  exit
+production    COMPLETED     FINDINGS           85        14     1
+model         COMPLETED     FINDINGS           86        14     1
+development   COMPLETED     FINDINGS           86        14     1
+combined      COMPLETED     FINDINGS           87        14     1
+
+severity: HIGH=6, MODERATE=8
+
+findings:
+  [HIGH    ] cryptography==44.0.3 GHSA-537c-gmf6-5ccf (runtime) -> fix: 48.0.1
+  [MODERATE] cryptography==44.0.3 PYSEC-2026-2141 (runtime) -> fix: 46.0.5
+  [MODERATE] cryptography==44.0.3 PYSEC-2026-35 (runtime) -> fix: 46.0.6
+  [HIGH    ] cryptography==44.0.3 PYSEC-2026-3552 (runtime) -> fix: 50.0.0
+  [HIGH    ] cryptography==44.0.3 PYSEC-2026-3553 (runtime) -> fix: 49.0.0
+  [MODERATE] cryptography==44.0.3 PYSEC-2026-3554 (runtime) -> fix: 49.0.0
+  [MODERATE] pytest==8.4.2 PYSEC-2026-1845 (runtime) -> fix: 9.0.3
+  [MODERATE] starlette==0.46.2 PYSEC-2026-161 (runtime) -> fix: 1.0.1
+  [MODERATE] starlette==0.46.2 PYSEC-2026-1941 (runtime) -> fix: 0.47.2
+  [HIGH    ] starlette==0.46.2 PYSEC-2026-1942 (runtime) -> fix: 0.49.1
+  [MODERATE] starlette==0.46.2 PYSEC-2026-2280 (runtime) -> fix: 1.1.0
+  [HIGH    ] starlette==0.46.2 PYSEC-2026-2281 (runtime) -> fix: 1.1.0
+  [MODERATE] starlette==0.46.2 PYSEC-2026-248 (runtime) -> fix: 1.3.0
+  [HIGH    ] starlette==0.46.2 PYSEC-2026-249 (runtime) -> fix: 1.3.1
