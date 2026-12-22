@@ -5,7 +5,12 @@ import {
   drawScorePage,
 } from '../lib/canvas';
 import type { ScoreGroups } from '../lib/scoreLayout';
-import type { ModePageLayout, ScoreRecord, ViewMode } from '../lib/types';
+import type {
+  ModePageLayout,
+  ScorePaletteName,
+  ScoreRecord,
+  ViewMode,
+} from '../lib/types';
 
 type ScoreCanvasProps = {
   score: ScoreRecord;
@@ -14,6 +19,7 @@ type ScoreCanvasProps = {
   config: ModePageLayout;
   page: number;
   activeColumn: number | null;
+  palette: ScorePaletteName;
   following?: boolean;
 };
 
@@ -34,6 +40,7 @@ export function ScoreCanvas({
   config,
   page,
   activeColumn,
+  palette,
   following = false,
 }: ScoreCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -60,8 +67,8 @@ export function ScoreCanvas({
     if (!context) return;
     const scale = displayScale(layout.width, layout.height);
     context.setTransform(scale, 0, 0, scale, 0, 0);
-    drawScorePage(context, score, layout, activeColumn);
-  }, [score, layout, activeColumn]);
+    drawScorePage(context, score, layout, activeColumn, palette);
+  }, [score, layout, activeColumn, palette]);
 
   // Start a newly selected page from its top-left corner.
   useEffect(() => {

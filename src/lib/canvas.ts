@@ -1,7 +1,7 @@
 import { KEY_LABELS } from './constants';
 import { formatDuration, formatTranspose } from './format';
 import type { NoteColumn, ScoreColumn, ScoreGroups } from './scoreLayout';
-import type { ModePageLayout, ScoreRecord, ViewMode } from './types';
+import type { ModePageLayout, ScorePaletteName, ScoreRecord, ViewMode } from './types';
 
 export const PAGE_PAD_X = 48;
 export const PAGE_HEADER_HEIGHT = 132;
@@ -12,20 +12,95 @@ export const NUMBER_PAGE_WIDTH = 1200;
 const FONT_STACK =
   '"MiSans", "HarmonyOS Sans SC", "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif';
 
-const ROW_COLORS = ['#f04d8e', '#7959f2', '#13a99e'];
-const ROW_GRADIENTS = [
-  ['#ff82b4', '#ff4f93'],
-  ['#a58cff', '#7052ed'],
-  ['#54dccf', '#0ba89d'],
-];
 const INK = '#2c1d40';
-const MUTED = '#8f7b9f';
-const PAPER = '#fffafc';
-const CELL_EMPTY = '#f8f1fb';
-const CELL_EMPTY_BORDER = '#ecdef3';
-const NOTE_BOX_FILL = '#fff6fa';
-const NOTE_BOX_BORDER = '#f2daea';
-const REST_FILL = '#fbf6fd';
+
+export type PaletteColors = {
+  brand: string;
+  primary: string;
+  meta: string;
+  litFrom: string;
+  litTo: string;
+  badgeFill: string;
+  badgeBorder: string;
+  badgeText: string;
+  paper: string;
+  glowStart: string;
+  glowMid: string;
+  unlitFill: string;
+  unlitBorder: string;
+  unlitText: string;
+  noteFill: string;
+  noteBorder: string;
+  restFill: string;
+  restBorder: string;
+  restText: string;
+  highlight: string;
+  rowTime: string;
+  footerText: string;
+  divider: string;
+};
+
+/**
+ * Both score palettes are deliberately mono-accent: neutral cells and boxes
+ * plus one note color. Pink follows the app's brand; blue is a calmer option
+ * for sharing or projecting.
+ */
+export const SCORE_PALETTES: Record<ScorePaletteName, PaletteColors> = {
+  pink: {
+    brand: '#e84888',
+    primary: '#d93c82',
+    meta: '#8f7b9f',
+    litFrom: '#ff8fbd',
+    litTo: '#ef4d91',
+    badgeFill: '#ffe5f0',
+    badgeBorder: '#ffc4dc',
+    badgeText: '#c93471',
+    paper: '#fffbfd',
+    glowStart: 'rgba(255, 214, 232, 0.5)',
+    glowMid: 'rgba(255, 233, 244, 0.18)',
+    unlitFill: '#f7f3fa',
+    unlitBorder: '#e9e1f0',
+    unlitText: '#b0a3bd',
+    noteFill: '#fff8fb',
+    noteBorder: '#f0dce8',
+    restFill: '#fbf8fd',
+    restBorder: '#d8cde2',
+    restText: '#b0a3bd',
+    highlight: '#ff3f8d',
+    rowTime: '#ab9cb9',
+    footerText: '#a28eb3',
+    divider: 'rgba(120, 80, 150, 0.14)',
+  },
+  blue: {
+    brand: '#3f7ff0',
+    primary: '#2f6bd8',
+    meta: '#8794ac',
+    litFrom: '#86bdff',
+    litTo: '#3d7ef0',
+    badgeFill: '#e8f1ff',
+    badgeBorder: '#c6daff',
+    badgeText: '#2e65cc',
+    paper: '#fbfcff',
+    glowStart: 'rgba(213, 231, 255, 0.62)',
+    glowMid: 'rgba(226, 235, 255, 0.22)',
+    unlitFill: '#f4f6fb',
+    unlitBorder: '#e3e8f1',
+    unlitText: '#a5afc2',
+    noteFill: '#f8fbff',
+    noteBorder: '#dce6f7',
+    restFill: '#f8fafe',
+    restBorder: '#cfd9ec',
+    restText: '#a1adc2',
+    highlight: '#2f70e8',
+    rowTime: '#9eacc3',
+    footerText: '#93a3bd',
+    divider: 'rgba(75, 105, 160, 0.14)',
+  },
+};
+
+function paletteFor(name: ScorePaletteName | undefined): PaletteColors {
+  return SCORE_PALETTES[name ?? 'pink'] ?? SCORE_PALETTES.pink;
+}
 
 export type PageStyle = {
   width: number;
@@ -195,11 +270,12 @@ function drawHeader(
   ctx: CanvasRenderingContext2D,
   score: ScoreRecord,
   layout: ScorePageLayout,
+  palette: PaletteColors,
 ): void {
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
 
-  ctx.fillStyle = '#f04d8e';
+  ctx.fillStyle = palette.brand;
   ctx.font = `700 14px ${FONT_STACK}`;
   ctx.fillText('✦ 星弦 · 光遇 AI 扒谱', PAGE_PAD_X, 34);
 
@@ -209,12 +285,12 @@ function drawHeader(
   const badgeWidth = Math.ceil(ctx.measureText(badge).width) + 24;
   const badgeX = layout.width - PAGE_PAD_X - badgeWidth;
   roundedRect(ctx, badgeX, 17, badgeWidth, 27, 13.5);
-  ctx.fillStyle = '#ffe5f0';
+  ctx.fillStyle = palette.badgeFill;
   ctx.fill();
-  ctx.strokeStyle = '#ffc4dc';
+  ctx.strokeStyle = palette.badgeBorder;
   ctx.lineWidth = 1;
   ctx.stroke();
-  ctx.fillStyle = '#c93471';
+  ctx.fillStyle = palette.badgeText;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(badge, badgeX + badgeWidth / 2, 31);
@@ -237,12 +313,12 @@ function drawHeader(
     `时间精度 ${score.info.unitMs} ms`,
   ];
   ctx.font = `500 13px ${FONT_STACK}`;
-  ctx.fillStyle = MUTED;
+  ctx.fillStyle = palette.meta;
   const meta = fitText(ctx, parts.join(' · '), layout.width - PAGE_PAD_X * 2, 13, 10, 500);
   ctx.font = `500 ${meta.size}px ${FONT_STACK}`;
   ctx.fillText(meta.text, PAGE_PAD_X, 108);
 
-  ctx.strokeStyle = 'rgba(120, 80, 150, 0.14)';
+  ctx.strokeStyle = palette.divider;
   ctx.lineWidth = 1;
   ctx.beginPath();
   ctx.moveTo(PAGE_PAD_X, 123);
@@ -255,17 +331,18 @@ function drawGridColumn(
   rect: { x: number; y: number; width: number; height: number },
   litKeys: Set<number> | null,
   style: PageStyle,
+  palette: PaletteColors,
 ): void {
   if (!litKeys) {
     roundedRect(ctx, rect.x, rect.y, rect.width, rect.height, 12);
-    ctx.fillStyle = REST_FILL;
+    ctx.fillStyle = palette.restFill;
     ctx.fill();
     ctx.setLineDash([5, 5]);
-    ctx.strokeStyle = '#d9c6e6';
+    ctx.strokeStyle = palette.restBorder;
     ctx.lineWidth = 1.3;
     ctx.stroke();
     ctx.setLineDash([]);
-    ctx.fillStyle = '#b8a3c7';
+    ctx.fillStyle = palette.restText;
     ctx.font = `600 13px ${FONT_STACK}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -282,18 +359,18 @@ function drawGridColumn(
     roundedRect(ctx, x, y, cellSize, cellSize, Math.max(4, cellSize * 0.22));
     if (litKeys.has(key)) {
       const gradient = ctx.createLinearGradient(x, y, x, y + cellSize);
-      gradient.addColorStop(0, ROW_GRADIENTS[row][0]);
-      gradient.addColorStop(1, ROW_GRADIENTS[row][1]);
+      gradient.addColorStop(0, palette.litFrom);
+      gradient.addColorStop(1, palette.litTo);
       ctx.fillStyle = gradient;
       ctx.fill();
       ctx.fillStyle = '#ffffff';
     } else {
-      ctx.fillStyle = CELL_EMPTY;
+      ctx.fillStyle = palette.unlitFill;
       ctx.fill();
-      ctx.strokeStyle = CELL_EMPTY_BORDER;
+      ctx.strokeStyle = palette.unlitBorder;
       ctx.lineWidth = 1;
       ctx.stroke();
-      ctx.fillStyle = '#c2afce';
+      ctx.fillStyle = palette.unlitText;
     }
     ctx.font = `${litKeys.has(key) ? 700 : 500} ${gridFontSize}px ${FONT_STACK}`;
     ctx.textAlign = 'center';
@@ -306,11 +383,12 @@ function drawNumbersColumn(
   ctx: CanvasRenderingContext2D,
   rect: { x: number; y: number; width: number; height: number },
   column: NoteColumn,
+  palette: PaletteColors,
 ): void {
   roundedRect(ctx, rect.x, rect.y, rect.width, rect.height, 12);
-  ctx.fillStyle = NOTE_BOX_FILL;
+  ctx.fillStyle = palette.noteFill;
   ctx.fill();
-  ctx.strokeStyle = NOTE_BOX_BORDER;
+  ctx.strokeStyle = palette.noteBorder;
   ctx.lineWidth = 1.2;
   ctx.stroke();
 
@@ -322,7 +400,7 @@ function drawNumbersColumn(
   ctx.textBaseline = 'middle';
 
   if (notes.length === 1) {
-    ctx.fillStyle = ROW_COLORS[notes[0].key < 7 ? 0 : notes[0].key < 14 ? 1 : 2];
+    ctx.fillStyle = palette.primary;
     ctx.font = `700 ${singleFont}px ${FONT_STACK}`;
     ctx.fillText(KEY_LABELS[notes[0].key] ?? '?', centerX, centerY + 1);
     return;
@@ -336,7 +414,7 @@ function drawNumbersColumn(
     const startY = centerY - totalHeight / 2;
     ctx.font = `700 ${fontSize}px ${FONT_STACK}`;
     notes.forEach((note, index) => {
-      ctx.fillStyle = ROW_COLORS[note.key < 7 ? 0 : note.key < 14 ? 1 : 2];
+      ctx.fillStyle = palette.primary;
       ctx.fillText(KEY_LABELS[note.key] ?? '?', centerX, startY + index * lineHeight + 0.5);
     });
     return;
@@ -353,7 +431,7 @@ function drawNumbersColumn(
   notes.forEach((note, index) => {
     const col = index % 2;
     const row = Math.floor(index / 2);
-    ctx.fillStyle = ROW_COLORS[note.key < 7 ? 0 : note.key < 14 ? 1 : 2];
+    ctx.fillStyle = palette.primary;
     ctx.fillText(
       KEY_LABELS[note.key] ?? '?',
       centerX + (col === 0 ? -rect.width * 0.22 : rect.width * 0.22),
@@ -365,16 +443,17 @@ function drawNumbersColumn(
 function drawRestNumberBox(
   ctx: CanvasRenderingContext2D,
   rect: { x: number; y: number; width: number; height: number },
+  palette: PaletteColors,
 ): void {
   roundedRect(ctx, rect.x, rect.y, rect.width, rect.height, 12);
-  ctx.fillStyle = REST_FILL;
+  ctx.fillStyle = palette.restFill;
   ctx.fill();
   ctx.setLineDash([5, 5]);
-  ctx.strokeStyle = '#d9c6e6';
+  ctx.strokeStyle = palette.restBorder;
   ctx.lineWidth = 1.3;
   ctx.stroke();
   ctx.setLineDash([]);
-  ctx.fillStyle = '#b8a3c7';
+  ctx.fillStyle = palette.restText;
   ctx.font = `600 22px ${FONT_STACK}`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
@@ -384,6 +463,7 @@ function drawRestNumberBox(
 function drawContent(
   ctx: CanvasRenderingContext2D,
   layout: ScorePageLayout,
+  palette: PaletteColors,
 ): void {
   const { style } = layout;
 
@@ -391,7 +471,7 @@ function drawContent(
   ctx.textAlign = 'right';
   ctx.textBaseline = 'middle';
   ctx.font = `500 11px ${FONT_STACK}`;
-  ctx.fillStyle = '#b09bbf';
+  ctx.fillStyle = palette.rowTime;
   for (let row = 0; row < style.rowsPerPage; row += 1) {
     const column = layout.columns[row * style.columnsPerRow];
     if (!column) continue;
@@ -407,11 +487,12 @@ function drawContent(
         rect,
         column.kind === 'notes' ? new Set(column.notes.map((note) => note.key)) : null,
         style,
+        palette,
       );
     } else if (column.kind === 'notes') {
-      drawNumbersColumn(ctx, rect, column);
+      drawNumbersColumn(ctx, rect, column, palette);
     } else {
-      drawRestNumberBox(ctx, rect);
+      drawRestNumberBox(ctx, rect, palette);
     }
   });
 }
@@ -420,23 +501,28 @@ function drawActiveColumn(
   ctx: CanvasRenderingContext2D,
   layout: ScorePageLayout,
   activeColumn: number,
+  palette: PaletteColors,
 ): void {
   const localIndex = activeColumn - layout.pageStart;
   if (localIndex < 0 || localIndex >= layout.columns.length) return;
   const rect = getPageColumnRect(localIndex, layout);
   ctx.save();
-  ctx.shadowColor = 'rgba(240, 77, 142, 0.45)';
+  ctx.shadowColor = palette.highlight;
   ctx.shadowBlur = 16;
   roundedRect(ctx, rect.x - 4, rect.y - 4, rect.width + 8, rect.height + 8, 15);
-  ctx.strokeStyle = '#ff3f8d';
+  ctx.strokeStyle = palette.highlight;
   ctx.lineWidth = 3;
   ctx.stroke();
   ctx.restore();
 }
 
-function drawFooter(ctx: CanvasRenderingContext2D, layout: ScorePageLayout): void {
+function drawFooter(
+  ctx: CanvasRenderingContext2D,
+  layout: ScorePageLayout,
+  palette: PaletteColors,
+): void {
   const lineY = layout.height - PAGE_FOOTER_HEIGHT;
-  ctx.strokeStyle = 'rgba(120, 80, 150, 0.14)';
+  ctx.strokeStyle = palette.divider;
   ctx.lineWidth = 1;
   ctx.beginPath();
   ctx.moveTo(PAGE_PAD_X, lineY);
@@ -445,7 +531,7 @@ function drawFooter(ctx: CanvasRenderingContext2D, layout: ScorePageLayout): voi
 
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillStyle = '#a58fb7';
+  ctx.fillStyle = palette.footerText;
   ctx.font = `500 12px ${FONT_STACK}`;
   ctx.fillText(
     '星弦 AI 扒谱 · 音频仅在本机处理 · 建议试听确认后再分享',
@@ -464,9 +550,11 @@ export function drawScorePage(
   score: ScoreRecord,
   layout: ScorePageLayout,
   activeColumn: number | null = null,
+  paletteName: ScorePaletteName = 'pink',
 ): void {
+  const palette = paletteFor(paletteName);
   ctx.save();
-  ctx.fillStyle = PAPER;
+  ctx.fillStyle = palette.paper;
   ctx.fillRect(0, 0, layout.width, layout.height);
 
   const glow = ctx.createRadialGradient(
@@ -477,16 +565,16 @@ export function drawScorePage(
     0,
     layout.width * 0.7,
   );
-  glow.addColorStop(0, 'rgba(255, 214, 232, 0.55)');
-  glow.addColorStop(0.55, 'rgba(233, 226, 255, 0.18)');
+  glow.addColorStop(0, palette.glowStart);
+  glow.addColorStop(0.55, palette.glowMid);
   glow.addColorStop(1, 'rgba(255, 255, 255, 0)');
   ctx.fillStyle = glow;
   ctx.fillRect(0, 0, layout.width, PAGE_HEADER_HEIGHT + 180);
 
-  drawHeader(ctx, score, layout);
-  drawContent(ctx, layout);
-  if (activeColumn !== null) drawActiveColumn(ctx, layout, activeColumn);
-  drawFooter(ctx, layout);
+  drawHeader(ctx, score, layout, palette);
+  drawContent(ctx, layout, palette);
+  if (activeColumn !== null) drawActiveColumn(ctx, layout, activeColumn, palette);
+  drawFooter(ctx, layout, palette);
   ctx.restore();
 }
 
@@ -500,7 +588,7 @@ export function createScorePageCanvas(
   mode: ViewMode,
   config: ModePageLayout,
   pageIndex = 0,
-  options: { activeColumn?: number | null; scale?: number } = {},
+  options: { activeColumn?: number | null; scale?: number; palette?: ScorePaletteName } = {},
 ): {
   canvas: HTMLCanvasElement;
   width: number;
@@ -520,7 +608,7 @@ export function createScorePageCanvas(
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('当前浏览器无法创建画布，无法导出图片。');
   ctx.setTransform(scale, 0, 0, scale, 0, 0);
-  drawScorePage(ctx, score, layout, options.activeColumn ?? null);
+  drawScorePage(ctx, score, layout, options.activeColumn ?? null, options.palette ?? 'pink');
   return {
     canvas,
     width: layout.width,

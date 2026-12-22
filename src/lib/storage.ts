@@ -6,10 +6,16 @@ import {
   NUMBER_COLUMN_OPTIONS,
   NUMBER_ROW_OPTIONS,
 } from './constants';
-import type { ModePageLayout, PageLayouts, ScoreRecord } from './types';
+import type {
+  ModePageLayout,
+  PageLayouts,
+  ScorePaletteName,
+  ScoreRecord,
+} from './types';
 
 export const LIBRARY_STORAGE_KEY = 'starlight-score.library.v1';
 export const LAYOUT_STORAGE_KEY = 'starlight-score.layout.v1';
+export const PALETTE_STORAGE_KEY = 'starlight-score.palette.v1';
 
 function isScoreRecord(value: unknown): value is ScoreRecord {
   if (!value || typeof value !== 'object') return false;
@@ -104,6 +110,34 @@ export function saveLayouts(
 ): boolean {
   try {
     storage.setItem(LAYOUT_STORAGE_KEY, JSON.stringify(normalizeLayouts(layouts)));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function normalizePalette(value: unknown): ScorePaletteName {
+  return value === 'blue' ? 'blue' : 'pink';
+}
+
+export function loadPalette(
+  storage: Pick<Storage, 'getItem'> = window.localStorage,
+): ScorePaletteName {
+  try {
+    const raw = storage.getItem(PALETTE_STORAGE_KEY);
+    if (!raw) return 'pink';
+    return normalizePalette(JSON.parse(raw));
+  } catch {
+    return 'pink';
+  }
+}
+
+export function savePalette(
+  palette: ScorePaletteName,
+  storage: Pick<Storage, 'setItem'> = window.localStorage,
+): boolean {
+  try {
+    storage.setItem(PALETTE_STORAGE_KEY, JSON.stringify(normalizePalette(palette)));
     return true;
   } catch {
     return false;

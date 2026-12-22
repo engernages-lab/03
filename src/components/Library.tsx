@@ -18,7 +18,7 @@ function UsedKeys({ notes }: { notes: ScoreRecord['notes'] }) {
       {KEY_LABELS.map((label, key) => (
         <span
           key={key}
-          className={`mini-key mini-key-row-${Math.floor(key / 5)} ${used.has(key) ? 'is-used' : ''}`}
+          className={`mini-key ${used.has(key) ? 'is-used' : ''}`}
         >
           {label}
         </span>

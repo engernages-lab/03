@@ -52,6 +52,9 @@ export type ScoreSettings = {
 
 export type ViewMode = 'grid' | 'numbers';
 
+/** Color emphasis for the notes themselves. */
+export type ScorePaletteName = 'pink' | 'blue';
+
 /** One printed page of a score: how many notation columns and rows fit. */
 export type ModePageLayout = {
   columns: number;

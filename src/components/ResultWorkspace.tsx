@@ -34,6 +34,7 @@ import type { ScorePlayer } from '../hooks/useScorePlayer';
 import type {
   ModePageLayout,
   PageLayouts,
+  ScorePaletteName,
   ScoreRecord,
   ScoreSettings,
   ViewMode,
@@ -52,11 +53,13 @@ type ResultWorkspaceProps = {
   groups: ScoreGroups;
   mode: ViewMode;
   layouts: PageLayouts;
+  palette: ScorePaletteName;
   player: ScorePlayer;
   adapting: boolean;
   exporting: 'txt' | 'png' | null;
   onModeChange: (mode: ViewMode) => void;
   onLayoutsChange: (layouts: PageLayouts) => void;
+  onPaletteChange: (palette: ScorePaletteName) => void;
   onTitleChange: (title: string) => void;
   onAuthorChange: (author: string) => void;
   onSettingsChange: (settings: ScoreSettings) => void;
@@ -98,11 +101,13 @@ export function ResultWorkspace({
   groups,
   mode,
   layouts,
+  palette,
   player,
   adapting,
   exporting,
   onModeChange,
   onLayoutsChange,
+  onPaletteChange,
   onTitleChange,
   onAuthorChange,
   onSettingsChange,
@@ -414,6 +419,28 @@ export function ResultWorkspace({
             suffix="行"
           />
         </div>
+        <div className="palette-picker" role="group" aria-label="谱面配色">
+          <span className="palette-label">配色</span>
+          <button
+            type="button"
+            className={`palette-option ${palette === 'pink' ? 'is-active' : ''}`}
+            aria-pressed={palette === 'pink'}
+            onClick={() => onPaletteChange('pink')}
+          >
+            <i className="palette-dot palette-dot-pink" aria-hidden="true" />
+            粉色
+          </button>
+          <button
+            type="button"
+            className={`palette-option ${palette === 'blue' ? 'is-active' : ''}`}
+            aria-pressed={palette === 'blue'}
+            onClick={() => onPaletteChange('blue')}
+          >
+            <i className="palette-dot palette-dot-blue" aria-hidden="true" />
+            蓝色
+          </button>
+        </div>
+
         <button
           type="button"
           className="layout-reset"
@@ -535,6 +562,7 @@ export function ResultWorkspace({
           config={config}
           page={currentPage}
           activeColumn={player.activeColumn}
+          palette={palette}
           following={player.playing}
         />
         {adapting && (

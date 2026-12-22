@@ -3,11 +3,14 @@ import { DEFAULT_LAYOUTS, LIBRARY_LIMIT } from './constants';
 import {
   LAYOUT_STORAGE_KEY,
   LIBRARY_STORAGE_KEY,
+  PALETTE_STORAGE_KEY,
   loadLayouts,
   loadLibrary,
+  loadPalette,
   normalizeLayouts,
   saveLayouts,
   saveLibrary,
+  savePalette,
 } from './storage';
 import { makeScore } from '../test/fixtures';
 
@@ -111,5 +114,26 @@ describe('page layout storage', () => {
     };
     expect(saveLayouts(DEFAULT_LAYOUTS, unavailable)).toBe(false);
     expect(loadLayouts(unavailable)).toEqual(DEFAULT_LAYOUTS);
+  });
+});
+
+describe('score palette storage', () => {
+  it('defaults to pink and remembers a switch to blue', () => {
+    const storage = memoryStorage();
+    expect(loadPalette(storage)).toBe('pink');
+    expect(savePalette('blue', storage)).toBe(true);
+    expect(JSON.parse(storage.read(PALETTE_STORAGE_KEY) ?? 'null')).toBe('blue');
+    expect(loadPalette(storage)).toBe('blue');
+  });
+
+  it('normalizes invalid or corrupt palette values to pink', () => {
+    const storage = memoryStorage();
+    storage.setItem(PALETTE_STORAGE_KEY, '{broken');
+    expect(loadPalette(storage)).toBe('pink');
+    storage.setItem(PALETTE_STORAGE_KEY, JSON.stringify('purple'));
+    expect(loadPalette(storage)).toBe('pink');
+    expect(savePalette('pink', storage)).toBe(true);
+    expect(loadPalette(storage)).toBe('pink');
+    expect(savePalette('blue', { setItem: () => { throw new Error('quota'); } })).toBe(false);
   });
 });

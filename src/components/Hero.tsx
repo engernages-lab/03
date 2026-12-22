@@ -75,7 +75,7 @@ export function Hero({ onDemo, demoBusy, demoDisabled = false }: HeroProps) {
 
           <div className="hero-keys">
             {KEY_LABELS.map((label, key) => (
-              <span key={key} className={`hero-key hero-key-row-${Math.floor(key / 5)} ${LIT_KEYS.has(key) ? 'is-lit' : ''}`}>
+              <span key={key} className={`hero-key ${LIT_KEYS.has(key) ? 'is-lit' : ''}`}>
                 {label}
               </span>
             ))}

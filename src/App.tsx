@@ -32,14 +32,17 @@ import { adaptRawNotes, buildSkyStudioBytes } from './lib/sky';
 import {
   loadLayouts,
   loadLibrary,
+  loadPalette,
   saveLayouts,
   saveLibrary,
+  savePalette,
 } from './lib/storage';
 import { transcribeAudio } from './lib/transcribe';
 import type {
   PageLayouts,
   PipelineStage,
   ProcessingState,
+  ScorePaletteName,
   ScoreRecord,
   ScoreSettings,
   ViewMode,
@@ -65,6 +68,7 @@ function App() {
   const [error, setError] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<ViewMode>('grid');
   const [layouts, setLayouts] = useState<PageLayouts>(() => loadLayouts());
+  const [palette, setPalette] = useState<ScorePaletteName>(() => loadPalette());
   const [adapting, setAdapting] = useState(false);
   const [exporting, setExporting] = useState<ExportKind | null>(null);
   const [demoBusy, setDemoBusy] = useState(false);
@@ -105,6 +109,10 @@ function App() {
   useEffect(() => {
     saveLayouts(layouts);
   }, [layouts]);
+
+  useEffect(() => {
+    savePalette(palette);
+  }, [palette]);
 
   useEffect(() => () => {
     if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
@@ -346,6 +354,7 @@ function App() {
       if (pageCount === 1) {
         const { canvas } = createScorePageCanvas(current, groups, viewMode, config, 0, {
           scale: 2,
+          palette,
         });
         const blob = await canvasToPngBlob(canvas);
         downloadBlob(blob, `${baseName}.png`);
@@ -363,6 +372,7 @@ function App() {
       for (let pageIndex = 0; pageIndex < pageCount; pageIndex += 1) {
         const { canvas } = createScorePageCanvas(current, groups, viewMode, config, pageIndex, {
           scale: 2,
+          palette,
         });
         const blob = await canvasToPngBlob(canvas);
         entries[`${baseName}-第${pageIndex + 1}页.png`] = new Uint8Array(
@@ -385,14 +395,14 @@ function App() {
     } finally {
       setExporting(null);
     }
-  }, [current, exporting, groups, layouts, showToast, viewMode]);
+  }, [current, exporting, groups, layouts, palette, showToast, viewMode]);
 
   const heroDemoBusy = demoBusy;
   const heroDemoDisabled = phase === 'processing';
   const currentForLibrary = phase === 'result' ? currentId : null;
 
   return (
-    <div className="app-shell" id="top">
+    <div className="app-shell" id="top" data-palette={palette}>
       <SiteHeader />
       <main>
         <Hero onDemo={handleDemo} demoBusy={heroDemoBusy} demoDisabled={heroDemoDisabled} />
@@ -424,11 +434,13 @@ function App() {
               groups={groups}
               mode={viewMode}
               layouts={layouts}
+              palette={palette}
               player={player}
               adapting={adapting}
               exporting={exporting}
               onModeChange={setViewMode}
               onLayoutsChange={setLayouts}
+              onPaletteChange={setPalette}
               onTitleChange={handleTitleChange}
               onAuthorChange={handleAuthorChange}
               onSettingsChange={(settings) => {
