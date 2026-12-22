@@ -1,20 +1,25 @@
 import { describe, expect, it } from 'vitest';
-import { LIBRARY_LIMIT } from './constants';
+import { DEFAULT_LAYOUTS, LIBRARY_LIMIT } from './constants';
 import {
+  LAYOUT_STORAGE_KEY,
   LIBRARY_STORAGE_KEY,
+  loadLayouts,
   loadLibrary,
+  normalizeLayouts,
+  saveLayouts,
   saveLibrary,
 } from './storage';
 import { makeScore } from '../test/fixtures';
 
 function memoryStorage(seed?: string) {
-  let value = seed ?? null;
+  const values = new Map<string, string>();
+  if (seed !== undefined) values.set(LIBRARY_STORAGE_KEY, seed);
   return {
-    getItem: (key: string) => (key === LIBRARY_STORAGE_KEY ? value : null),
+    getItem: (key: string) => values.get(key) ?? null,
     setItem: (key: string, next: string) => {
-      if (key === LIBRARY_STORAGE_KEY) value = next;
+      values.set(key, next);
     },
-    read: () => value,
+    read: (key: string = LIBRARY_STORAGE_KEY) => values.get(key) ?? null,
   };
 }
 
@@ -55,5 +60,56 @@ describe('score library storage', () => {
     };
     expect(saveLibrary([makeScore()], failing)).toBe(false);
     expect(loadLibrary(failing)).toEqual([]);
+  });
+});
+
+describe('page layout storage', () => {
+  it('uses the 6 x 12 key-grid and 10 x 16 numbered-sheet presets by default', () => {
+    expect(loadLayouts(memoryStorage())).toEqual({
+      grid: { columns: 6, rows: 12 },
+      numbers: { columns: 10, rows: 16 },
+    });
+    expect(DEFAULT_LAYOUTS.grid).toEqual({ columns: 6, rows: 12 });
+  });
+
+  it('round-trips custom page sizes', () => {
+    const storage = memoryStorage();
+    const custom = {
+      grid: { columns: 7, rows: 14 },
+      numbers: { columns: 12, rows: 20 },
+    };
+    expect(saveLayouts(custom, storage)).toBe(true);
+    expect(loadLayouts(storage)).toEqual(custom);
+    expect(JSON.parse(storage.read(LAYOUT_STORAGE_KEY) ?? 'null')).toEqual(custom);
+  });
+
+  it('falls back per field when stored values are invalid or missing', () => {
+    const storage = memoryStorage();
+    storage.setItem(LAYOUT_STORAGE_KEY, '{bad-json');
+    expect(loadLayouts(storage)).toEqual({
+      grid: { columns: 6, rows: 12 },
+      numbers: { columns: 10, rows: 16 },
+    });
+
+    storage.setItem(
+      LAYOUT_STORAGE_KEY,
+      JSON.stringify({ grid: { columns: 99, rows: 6 }, numbers: { columns: 12, rows: 999 } }),
+    );
+    expect(loadLayouts(storage)).toEqual({
+      grid: { columns: 6, rows: 6 },
+      numbers: { columns: 12, rows: 16 },
+    });
+    expect(normalizeLayouts({ grid: null, numbers: 'nope' })).toEqual(DEFAULT_LAYOUTS);
+  });
+
+  it('reports failure instead of throwing when layout storage is unavailable', () => {
+    const unavailable = {
+      getItem: () => null,
+      setItem: () => {
+        throw new Error('QuotaExceededError');
+      },
+    };
+    expect(saveLayouts(DEFAULT_LAYOUTS, unavailable)).toBe(false);
+    expect(loadLayouts(unavailable)).toEqual(DEFAULT_LAYOUTS);
   });
 });

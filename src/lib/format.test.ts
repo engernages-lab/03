@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  encryptedMusicLabel,
   fileNameExtension,
   formatDuration,
   formatFileSize,
@@ -49,5 +50,16 @@ describe('format helpers', () => {
     expect(isProbablySupportedAudio(text)).toBe(false);
     expect(fileNameExtension('Song.MP3')).toBe('mp3');
     expect(fileNameExtension('noext')).toBe('');
+  });
+
+  it('identifies encrypted music-app caches without pretending they are audio', () => {
+    expect(encryptedMusicLabel('晚风.ncm')).toContain('网易云音乐');
+    expect(encryptedMusicLabel('晴天.qmc0')).toContain('QQ音乐');
+    expect(encryptedMusicLabel('晴天.QMCFLAC')).toContain('QQ音乐');
+    expect(encryptedMusicLabel('晴天.mflac')).toContain('QQ音乐');
+    expect(encryptedMusicLabel('晴天.mgg1')).toContain('QQ音乐');
+    expect(encryptedMusicLabel('晴天.mp3')).toBeNull();
+    expect(encryptedMusicLabel('晴天.flac')).toBeNull();
+    expect(encryptedMusicLabel('ncm')).toBeNull();
   });
 });

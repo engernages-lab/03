@@ -26,7 +26,7 @@ const STEPS = [
     number: '03',
     icon: Download,
     title: '试听、微调、导出',
-    body: '在键位谱与数字谱间切换，调整复音上限后重新适配。可导出 PNG 长图，或直接导入 SkyStudio 的 .txt 琴谱。',
+    body: '在键位谱与数字谱间切换，可按每页几列×几行排版（键位谱默认 6×12）。多页谱图自动打包 ZIP，也可导出可直接导入 SkyStudio 的 .txt。',
   },
 ];
 

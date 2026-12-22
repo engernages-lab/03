@@ -10,6 +10,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
+import { MusicAppImport } from './MusicAppImport';
 import { ACCEPTED_AUDIO, ACCEPTED_AUDIO_LABEL, MAX_DURATION_SECONDS, MAX_FILE_MB } from '../lib/constants';
 import { formatFileSize } from '../lib/format';
 
@@ -100,6 +101,8 @@ export function UploadPanel({ error, onFile, onDemo, demoBusy, onDismissError }:
         <p className="dropzone-hint">
           支持 {ACCEPTED_AUDIO_LABEL} 等浏览器可解码的格式
           <br />
+          QQ音乐 / 网易云音乐里已导出到本地的普通音频也可以选进来（不支持加密缓存）
+          <br />
           单个文件 ≤ {MAX_FILE_MB} MB，建议 {Math.round(MAX_DURATION_SECONDS / 60)} 分钟以内 · 单件乐器、清晰旋律效果更好
         </p>
         <span className="btn btn-primary dropzone-button">
@@ -120,6 +123,8 @@ export function UploadPanel({ error, onFile, onDemo, demoBusy, onDismissError }:
           </button>
         </div>
       )}
+
+      <MusicAppImport onChooseFile={() => inputRef.current?.click()} />
 
       <div className="upload-lower">
         <div className="upload-benefits">
@@ -147,7 +152,7 @@ export function UploadPanel({ error, onFile, onDemo, demoBusy, onDismissError }:
             </span>
             <div>
               <strong>试听与导出</strong>
-              <span>键位谱 / 数字谱随时切换，导出 PNG 或 SkyStudio .txt</span>
+              <span>键位谱 / 数字谱按列×行分页，多页 PNG 自动打 ZIP，也可导出 SkyStudio .txt</span>
             </div>
           </div>
         </div>
@@ -168,7 +173,7 @@ export function UploadPanel({ error, onFile, onDemo, demoBusy, onDismissError }:
       <div className="upload-footnote">
         <Info size={14} aria-hidden="true" />
         <span>
-          请只处理你拥有权利或已获授权的音频。AI 扒谱结果可能存在错音，试听后可在结果页调整适配设置。
+          请只处理你拥有权利或已获授权的音频。AI 扒谱结果可能存在错音，试听后可在结果页调整适配设置与页面排版。
         </span>
       </div>
     </div>

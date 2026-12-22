@@ -35,7 +35,10 @@ Basic Pitch is Copyright 2022 Spotify AB and licensed under the Apache License, 
 | `react`, `react-dom` | MIT | UI runtime |
 | `@tensorflow/tfjs` (via `@spotify/basic-pitch`) | Apache-2.0 | Browser ML runtime |
 | `@tonejs/midi` | MIT | Build standard MIDI from recognized notes |
+| `fflate` | MIT | Package multi-page PNG exports into a ZIP |
 | `lucide-react` | ISC | Icons |
+
+License texts for `fflate` and `lucide-react` are also copied to `licenses/fflate-MIT.txt` and `licenses/lucide-react-ISC.txt`.
 
 The full dependency tree and current versions are pinned in `package-lock.json`. License texts for transitive npm dependencies are available in their respective packages under `node_modules`.
 

@@ -58,6 +58,36 @@ export function fileNameExtension(name: string): string {
  * This extension/MIME check only rejects files that are clearly not audio
  * before we spend memory reading them.
  */
+/**
+ * Music apps commonly keep downloaded tracks in a DRM/obfuscated cache format.
+ * Browsers cannot decode these, and this project intentionally does not try to
+ * strip their protection. Detect them early so the user gets a helpful message
+ * instead of a generic decoder failure.
+ */
+const ENCRYPTED_MUSIC_FORMATS: Record<string, string> = {
+  ncm: '网易云音乐加密缓存（.ncm）',
+  qmc: 'QQ音乐加密缓存（.qmc）',
+  qmc0: 'QQ音乐加密缓存（.qmc0）',
+  qmc2: 'QQ音乐加密缓存（.qmc2）',
+  qmc3: 'QQ音乐加密缓存（.qmc3）',
+  qmc4: 'QQ音乐加密缓存（.qmc4）',
+  qmc6: 'QQ音乐加密缓存（.qmc6）',
+  qmc8: 'QQ音乐加密缓存（.qmc8）',
+  qmcflac: 'QQ音乐加密缓存（.qmcflac）',
+  qmcogg: 'QQ音乐加密缓存（.qmcogg）',
+  mflac: 'QQ音乐加密缓存（.mflac）',
+  mflac0: 'QQ音乐加密缓存（.mflac0）',
+  mgg: 'QQ音乐加密缓存（.mgg）',
+  mgg1: 'QQ音乐加密缓存（.mgg1）',
+  kgm: '酷狗音乐加密缓存（.kgm）',
+  kgma: '酷狗音乐加密缓存（.kgma）',
+};
+
+export function encryptedMusicLabel(fileName: string): string | null {
+  const extension = fileNameExtension(fileName);
+  return ENCRYPTED_MUSIC_FORMATS[extension] ?? null;
+}
+
 export function isProbablySupportedAudio(file: File): boolean {
   const extension = fileNameExtension(file.name);
   const allowedExtensions = new Set(

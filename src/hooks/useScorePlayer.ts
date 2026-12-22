@@ -80,6 +80,8 @@ export type ScorePlayer = {
   progress: number;
   toggle: () => void;
   stop: () => void;
+  /** Remove the playback cursor (used when manually browsing pages). */
+  clearCursor: () => void;
 };
 
 /**
@@ -96,17 +98,20 @@ export function useScorePlayer(
   const [progress, setProgress] = useState(0);
   const runRef = useRef<RunningPlayback | null>(null);
 
-  const finish = useCallback((run: RunningPlayback, completed: boolean) => {
-    if (run.stopped) return;
-    run.stopped = true;
-    window.clearInterval(run.timer);
-    cancelAnimationFrame(run.raf);
-    closeContext(run.context);
-    if (runRef.current === run) runRef.current = null;
-    setPlaying(false);
-    setActiveColumn(null);
-    setProgress(completed ? 1 : 0);
-  }, []);
+  const finish = useCallback(
+    (run: RunningPlayback, completed: boolean, keepCursor = false) => {
+      if (run.stopped) return;
+      run.stopped = true;
+      window.clearInterval(run.timer);
+      cancelAnimationFrame(run.raf);
+      closeContext(run.context);
+      if (runRef.current === run) runRef.current = null;
+      setPlaying(false);
+      if (!keepCursor) setActiveColumn(null);
+      setProgress(completed ? 1 : 0);
+    },
+    [],
+  );
 
   const stop = useCallback(() => {
     const run = runRef.current;
@@ -117,6 +122,10 @@ export function useScorePlayer(
       setProgress(0);
     }
   }, [finish]);
+
+  const clearCursor = useCallback(() => {
+    setActiveColumn(null);
+  }, []);
 
   useEffect(() => {
     stop();
@@ -129,7 +138,9 @@ export function useScorePlayer(
 
   const toggle = useCallback(() => {
     if (runRef.current) {
-      stop();
+      // Stopping from the play button leaves the cursor on the last note so
+      // the preview stays on that page for orientation.
+      finish(runRef.current, false, true);
       return;
     }
     const columns = groups?.noteColumns ?? [];
@@ -214,7 +225,7 @@ export function useScorePlayer(
         }
 
         if (elapsed >= total + END_PADDING_MS) {
-          finish(run, true);
+          finish(run, true, true);
           return;
         }
       }
@@ -236,7 +247,7 @@ export function useScorePlayer(
     scheduleAhead();
     run.timer = window.setInterval(scheduleAhead, LOOKAHEAD_TICK_MS);
     run.raf = requestAnimationFrame(tick);
-  }, [finish, groups, onError, stop]);
+  }, [finish, groups, onError]);
 
-  return { playing, activeColumn, progress, toggle, stop };
+  return { playing, activeColumn, progress, toggle, stop, clearCursor };
 }

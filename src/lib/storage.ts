@@ -1,7 +1,15 @@
-import { LIBRARY_LIMIT } from './constants';
-import type { ScoreRecord } from './types';
+import {
+  DEFAULT_LAYOUTS,
+  GRID_COLUMN_OPTIONS,
+  GRID_ROW_OPTIONS,
+  LIBRARY_LIMIT,
+  NUMBER_COLUMN_OPTIONS,
+  NUMBER_ROW_OPTIONS,
+} from './constants';
+import type { ModePageLayout, PageLayouts, ScoreRecord } from './types';
 
 export const LIBRARY_STORAGE_KEY = 'starlight-score.library.v1';
+export const LAYOUT_STORAGE_KEY = 'starlight-score.layout.v1';
 
 function isScoreRecord(value: unknown): value is ScoreRecord {
   if (!value || typeof value !== 'object') return false;
@@ -40,6 +48,64 @@ export function saveLibrary(
   } catch {
     // QuotaExceededError or a privacy mode that disables storage. The current
     // score still works in memory; only persistence is unavailable.
+    return false;
+  }
+}
+
+function validModeLayout(
+  value: unknown,
+  columnOptions: readonly number[],
+  rowOptions: readonly number[],
+  fallback: { readonly columns: number; readonly rows: number },
+): ModePageLayout {
+  const candidate = (value && typeof value === 'object' ? value : {}) as Partial<ModePageLayout>;
+  const columns = columnOptions.includes(Number(candidate.columns))
+    ? Number(candidate.columns)
+    : fallback.columns;
+  const rows = rowOptions.includes(Number(candidate.rows))
+    ? Number(candidate.rows)
+    : fallback.rows;
+  return { columns, rows };
+}
+
+export function normalizeLayouts(value: unknown): PageLayouts {
+  const candidate = (value && typeof value === 'object' ? value : {}) as Partial<PageLayouts>;
+  return {
+    grid: validModeLayout(
+      candidate.grid,
+      GRID_COLUMN_OPTIONS,
+      GRID_ROW_OPTIONS,
+      DEFAULT_LAYOUTS.grid,
+    ),
+    numbers: validModeLayout(
+      candidate.numbers,
+      NUMBER_COLUMN_OPTIONS,
+      NUMBER_ROW_OPTIONS,
+      DEFAULT_LAYOUTS.numbers,
+    ),
+  };
+}
+
+export function loadLayouts(
+  storage: Pick<Storage, 'getItem'> = window.localStorage,
+): PageLayouts {
+  try {
+    const raw = storage.getItem(LAYOUT_STORAGE_KEY);
+    if (!raw) return normalizeLayouts(DEFAULT_LAYOUTS);
+    return normalizeLayouts(JSON.parse(raw));
+  } catch {
+    return normalizeLayouts(DEFAULT_LAYOUTS);
+  }
+}
+
+export function saveLayouts(
+  layouts: PageLayouts,
+  storage: Pick<Storage, 'setItem'> = window.localStorage,
+): boolean {
+  try {
+    storage.setItem(LAYOUT_STORAGE_KEY, JSON.stringify(normalizeLayouts(layouts)));
+    return true;
+  } catch {
     return false;
   }
 }

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { zipSync } from 'fflate';
 import { CheckCircle2, Info, TriangleAlert } from 'lucide-react';
 import { Hero } from './components/Hero';
 import { HowItWorks } from './components/HowItWorks';
@@ -19,7 +20,7 @@ import {
   canvasToPngBlob,
   downloadBlob,
 } from './lib/download';
-import { createScoreCanvas } from './lib/canvas';
+import { createScorePageCanvas, getScorePageCount } from './lib/canvas';
 import {
   clamp,
   getErrorMessage,
@@ -28,9 +29,15 @@ import {
 } from './lib/format';
 import { buildScoreGroups } from './lib/scoreLayout';
 import { adaptRawNotes, buildSkyStudioBytes } from './lib/sky';
-import { loadLibrary, saveLibrary } from './lib/storage';
+import {
+  loadLayouts,
+  loadLibrary,
+  saveLayouts,
+  saveLibrary,
+} from './lib/storage';
 import { transcribeAudio } from './lib/transcribe';
 import type {
+  PageLayouts,
   PipelineStage,
   ProcessingState,
   ScoreRecord,
@@ -57,6 +64,7 @@ function App() {
   const [processing, setProcessing] = useState<ProcessingState | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<ViewMode>('grid');
+  const [layouts, setLayouts] = useState<PageLayouts>(() => loadLayouts());
   const [adapting, setAdapting] = useState(false);
   const [exporting, setExporting] = useState<ExportKind | null>(null);
   const [demoBusy, setDemoBusy] = useState(false);
@@ -93,6 +101,10 @@ function App() {
       showToast('浏览器本地存储不可用，刷新后乐谱将不会保留。', 'error');
     }
   }, [library, showToast]);
+
+  useEffect(() => {
+    saveLayouts(layouts);
+  }, [layouts]);
 
   useEffect(() => () => {
     if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
@@ -326,17 +338,54 @@ function App() {
     if (!current || !groups || exporting) return;
     setExporting('png');
     try {
-      const { canvas } = createScoreCanvas(current, groups, viewMode, { scale: 2 });
-      const blob = await canvasToPngBlob(canvas);
+      const config = layouts[viewMode];
+      const pageCount = getScorePageCount(groups, viewMode, config);
       const label = viewMode === 'grid' ? '键位谱' : '数字谱';
-      downloadBlob(blob, `${safeDownloadName(current.title)}-${label}.png`);
-      showToast(`已导出${label} PNG 长图。`, 'success');
+      const baseName = `${safeDownloadName(current.title)}-${label}`;
+
+      if (pageCount === 1) {
+        const { canvas } = createScorePageCanvas(current, groups, viewMode, config, 0, {
+          scale: 2,
+        });
+        const blob = await canvasToPngBlob(canvas);
+        downloadBlob(blob, `${baseName}.png`);
+        showToast(
+          `已导出${label} PNG（每页 ${config.columns} 列 × ${config.rows} 行）。`,
+          'success',
+        );
+        return;
+      }
+
+      // Render pages one at a time so a long score does not keep every
+      // high-resolution canvas alive at once. PNGs are already compressed, so
+      // storing them in the ZIP without re-deflating is fast and lossless.
+      const entries: Record<string, Uint8Array> = {};
+      for (let pageIndex = 0; pageIndex < pageCount; pageIndex += 1) {
+        const { canvas } = createScorePageCanvas(current, groups, viewMode, config, pageIndex, {
+          scale: 2,
+        });
+        const blob = await canvasToPngBlob(canvas);
+        entries[`${baseName}-第${pageIndex + 1}页.png`] = new Uint8Array(
+          await blob.arrayBuffer(),
+        );
+        canvas.width = 1;
+        canvas.height = 1;
+      }
+      const archive = zipSync(entries, { level: 0 });
+      downloadBlob(
+        new Blob([bytesToArrayBuffer(archive)], { type: 'application/zip' }),
+        `${baseName}-共${pageCount}页.zip`,
+      );
+      showToast(
+        `已导出 ${pageCount} 页${label}（ZIP，每页 ${config.columns} 列 × ${config.rows} 行）。`,
+        'success',
+      );
     } catch (caught) {
       showToast(getErrorMessage(caught), 'error');
     } finally {
       setExporting(null);
     }
-  }, [current, exporting, groups, showToast, viewMode]);
+  }, [current, exporting, groups, layouts, showToast, viewMode]);
 
   const heroDemoBusy = demoBusy;
   const heroDemoDisabled = phase === 'processing';
@@ -374,10 +423,12 @@ function App() {
               score={current}
               groups={groups}
               mode={viewMode}
+              layouts={layouts}
               player={player}
               adapting={adapting}
               exporting={exporting}
               onModeChange={setViewMode}
+              onLayoutsChange={setLayouts}
               onTitleChange={handleTitleChange}
               onAuthorChange={handleAuthorChange}
               onSettingsChange={(settings) => {

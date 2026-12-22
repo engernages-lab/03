@@ -1,4 +1,7 @@
+import { useMemo, useState } from 'react';
 import {
+  ChevronLeft,
+  ChevronRight,
   CircleCheck,
   Clock3,
   Download,
@@ -6,6 +9,7 @@ import {
   HeartPulse,
   ImageDown,
   Info,
+  LayoutTemplate,
   ListMusic,
   LoaderCircle,
   Music2,
@@ -16,10 +20,24 @@ import {
   TriangleAlert,
 } from 'lucide-react';
 import { ScoreCanvas } from './ScoreCanvas';
+import { getScorePageCount } from '../lib/canvas';
+import {
+  DEFAULT_LAYOUTS,
+  GRID_COLUMN_OPTIONS,
+  GRID_ROW_OPTIONS,
+  NUMBER_COLUMN_OPTIONS,
+  NUMBER_ROW_OPTIONS,
+} from '../lib/constants';
 import { formatDuration, formatPercent, formatTranspose } from '../lib/format';
 import { mappingParts, type ScoreGroups } from '../lib/scoreLayout';
 import type { ScorePlayer } from '../hooks/useScorePlayer';
-import type { ScoreRecord, ScoreSettings, ViewMode } from '../lib/types';
+import type {
+  ModePageLayout,
+  PageLayouts,
+  ScoreRecord,
+  ScoreSettings,
+  ViewMode,
+} from '../lib/types';
 
 const POLY_OPTIONS: Array<{ value: number; label: string; hint: string }> = [
   { value: 1, label: '单音', hint: '只保留主旋律，最适合新手' },
@@ -33,10 +51,12 @@ type ResultWorkspaceProps = {
   score: ScoreRecord;
   groups: ScoreGroups;
   mode: ViewMode;
+  layouts: PageLayouts;
   player: ScorePlayer;
   adapting: boolean;
   exporting: 'txt' | 'png' | null;
   onModeChange: (mode: ViewMode) => void;
+  onLayoutsChange: (layouts: PageLayouts) => void;
   onTitleChange: (title: string) => void;
   onAuthorChange: (author: string) => void;
   onSettingsChange: (settings: ScoreSettings) => void;
@@ -45,14 +65,44 @@ type ResultWorkspaceProps = {
   onExportPng: () => void;
 };
 
+function PageLayoutControl({
+  label,
+  value,
+  options,
+  onChange,
+  suffix,
+}: {
+  label: string;
+  value: number;
+  options: readonly number[];
+  onChange: (value: number) => void;
+  suffix: string;
+}) {
+  return (
+    <label className="layout-select">
+      <span className="sr-only">{label}</span>
+      <select value={value} onChange={(event) => onChange(Number(event.target.value))} aria-label={label}>
+        {options.map((option) => (
+          <option key={option} value={option}>
+            {option}
+          </option>
+        ))}
+      </select>
+      <span>{suffix}</span>
+    </label>
+  );
+}
+
 export function ResultWorkspace({
   score,
   groups,
   mode,
+  layouts,
   player,
   adapting,
   exporting,
   onModeChange,
+  onLayoutsChange,
   onTitleChange,
   onAuthorChange,
   onSettingsChange,
@@ -75,6 +125,56 @@ export function ResultWorkspace({
       `有 ${formatPercent(droppedRate * 100)} 的音符因复音上限没有写入谱面。可以调高复音上限重新适配，或保留主旋律版本。`,
     );
   }
+
+  const config = layouts[mode];
+  const capacity = Math.max(1, config.columns * config.rows);
+  const pageCount = useMemo(
+    () => getScorePageCount(groups, mode, config),
+    [config, groups, mode],
+  );
+  const [pageMemory, setPageMemory] = useState<{ scope: string; page: number }>(() => ({
+    scope: `${score.id}:${mode}:${capacity}`,
+    page: 0,
+  }));
+  // A new score / mode / page size starts at page 1 without an effect: the
+  // remembered page only applies to the scope it was chosen in.
+  const pageScope = `${score.id}:${mode}:${capacity}`;
+  const manualPage = pageMemory.scope === pageScope ? pageMemory.page : 0;
+  // While a cursor exists (playing, or stopped on the last note) the preview
+  // follows it across pages. Manual page buttons clear the cursor first.
+  const cursorPage =
+    player.activeColumn !== null ? Math.floor(player.activeColumn / capacity) : null;
+  const currentPage = Math.min(Math.max(cursorPage ?? manualPage, 0), pageCount - 1);
+
+  const goToPage = (target: number) => {
+    player.clearCursor();
+    setPageMemory({
+      scope: pageScope,
+      page: Math.min(Math.max(target, 0), pageCount - 1),
+    });
+  };
+
+  const updateConfig = (target: ViewMode, patch: Partial<ModePageLayout>) => {
+    if (!player.playing) player.clearCursor();
+    onLayoutsChange({
+      ...layouts,
+      [target]: { ...layouts[target], ...patch },
+    });
+  };
+
+  const resetLayouts = () => {
+    if (!player.playing) player.clearCursor();
+    onLayoutsChange({
+      grid: { ...DEFAULT_LAYOUTS.grid },
+      numbers: { ...DEFAULT_LAYOUTS.numbers },
+    });
+  };
+
+  const layoutsAreDefault =
+    layouts.grid.columns === DEFAULT_LAYOUTS.grid.columns &&
+    layouts.grid.rows === DEFAULT_LAYOUTS.grid.rows &&
+    layouts.numbers.columns === DEFAULT_LAYOUTS.numbers.columns &&
+    layouts.numbers.rows === DEFAULT_LAYOUTS.numbers.rows;
 
   const stats = [
     {
@@ -257,12 +357,74 @@ export function ResultWorkspace({
             className="btn btn-secondary"
             onClick={onExportPng}
             disabled={!!exporting || adapting}
-            title="把当前视图导出为高清 PNG 长图"
+            title={
+              pageCount > 1
+                ? `按当前排版导出全部 ${pageCount} 页 PNG，自动打包为 ZIP`
+                : '把当前谱面按排版导出为高清 PNG'
+            }
           >
             {exporting === 'png' ? <LoaderCircle size={16} className="spin" aria-hidden="true" /> : <ImageDown size={16} aria-hidden="true" />}
-            {exporting === 'png' ? '正在绘制…' : '谱图 PNG'}
+            {exporting === 'png'
+              ? '正在导出…'
+              : pageCount > 1
+                ? '导出谱图 ZIP'
+                : '导出谱图 PNG'}
           </button>
         </div>
+      </div>
+
+      <div className="layout-bar">
+        <div className="layout-title">
+          <LayoutTemplate size={15} aria-hidden="true" />
+          页面排版
+        </div>
+        <div className="layout-group">
+          <span className="layout-mode layout-mode-grid">键位谱</span>
+          <PageLayoutControl
+            label="键位谱每页列数"
+            value={layouts.grid.columns}
+            options={GRID_COLUMN_OPTIONS}
+            onChange={(columns) => updateConfig('grid', { columns })}
+            suffix="列"
+          />
+          <span className="layout-times">×</span>
+          <PageLayoutControl
+            label="键位谱每页行数"
+            value={layouts.grid.rows}
+            options={GRID_ROW_OPTIONS}
+            onChange={(rows) => updateConfig('grid', { rows })}
+            suffix="行"
+          />
+        </div>
+        <div className="layout-group">
+          <span className="layout-mode layout-mode-numbers">数字谱</span>
+          <PageLayoutControl
+            label="数字谱每页列数"
+            value={layouts.numbers.columns}
+            options={NUMBER_COLUMN_OPTIONS}
+            onChange={(columns) => updateConfig('numbers', { columns })}
+            suffix="列"
+          />
+          <span className="layout-times">×</span>
+          <PageLayoutControl
+            label="数字谱每页行数"
+            value={layouts.numbers.rows}
+            options={NUMBER_ROW_OPTIONS}
+            onChange={(rows) => updateConfig('numbers', { rows })}
+            suffix="行"
+          />
+        </div>
+        <button
+          type="button"
+          className="layout-reset"
+          onClick={resetLayouts}
+          disabled={layoutsAreDefault}
+          title="恢复推荐的 6×12 键位谱与 10×16 数字谱"
+        >
+          <RotateCcw size={13} aria-hidden="true" />
+          恢复推荐
+        </button>
+        <span className="layout-hint">只影响预览与图片导出，不会重新识别</span>
       </div>
 
       <div className="settings-bar">
@@ -329,11 +491,49 @@ export function ResultWorkspace({
         </div>
       )}
 
+      <div className="page-bar">
+        <span className="page-summary">
+          每页 {config.columns} 列 × {config.rows} 行 · 共 {pageCount} 页
+          {pageCount > 1 ? (
+            <em>导出为多页 ZIP · 末页不足会自动留白</em>
+          ) : (
+            <em>不足一页会按版式留白</em>
+          )}
+        </span>
+        <div className="page-nav" role="group" aria-label="谱面翻页">
+          <button
+            type="button"
+            className="page-step"
+            onClick={() => goToPage(currentPage - 1)}
+            disabled={player.playing || currentPage === 0}
+            aria-label="上一页"
+            title={player.playing ? '试听时自动翻页，停止后可手动翻页' : '上一页'}
+          >
+            <ChevronLeft size={17} aria-hidden="true" />
+          </button>
+          <span className="page-indicator" aria-live="polite">
+            第 <strong>{currentPage + 1}</strong> / {pageCount} 页
+          </span>
+          <button
+            type="button"
+            className="page-step"
+            onClick={() => goToPage(currentPage + 1)}
+            disabled={player.playing || currentPage >= pageCount - 1}
+            aria-label="下一页"
+            title={player.playing ? '试听时自动翻页，停止后可手动翻页' : '下一页'}
+          >
+            <ChevronRight size={17} aria-hidden="true" />
+          </button>
+        </div>
+      </div>
+
       <div className="score-shell">
         <ScoreCanvas
           score={score}
           groups={groups}
           mode={mode}
+          config={config}
+          page={currentPage}
           activeColumn={player.activeColumn}
           following={player.playing}
         />
@@ -347,8 +547,9 @@ export function ResultWorkspace({
 
       <p className="score-caption">
         {mode === 'grid'
-          ? '键位谱：每个 5×3 小键盘代表一个时间点，亮起的格子同时按下。长段停顿用「休」列分隔，精确时间以导出的 SkyStudio 文件为准。'
+          ? '键位谱：每个 5×3 小键盘代表一个时间点，亮起的格子同时按下；长段停顿用「休」列分隔。'
           : '数字谱：1–7 对应 do–si，撇号表示高八度（如 1′），双撇号为最高音 1″；同一列多个数字表示和弦，0 表示休止。'}
+        当前按每页 {config.columns} 列 × {config.rows} 行排版；调整只影响预览与图片导出，SkyStudio .txt 保留完整时间。
       </p>
     </div>
   );

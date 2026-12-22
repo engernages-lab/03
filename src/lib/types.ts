@@ -52,6 +52,17 @@ export type ScoreSettings = {
 
 export type ViewMode = 'grid' | 'numbers';
 
+/** One printed page of a score: how many notation columns and rows fit. */
+export type ModePageLayout = {
+  columns: number;
+  rows: number;
+};
+
+export type PageLayouts = {
+  grid: ModePageLayout;
+  numbers: ModePageLayout;
+};
+
 export type PipelineStage = 0 | 1 | 2 | 3;
 
 export type ProcessingState = {

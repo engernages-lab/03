@@ -48,3 +48,19 @@ export const DEFAULT_SETTINGS = {
   maxPoly: 3,
   autoTranspose: true,
 } as const;
+
+/**
+ * Page layout options. The 6 x 12 key-grid preset mirrors a single portrait
+ * sheet that stays readable on a phone; every option is also used to validate
+ * persisted preferences and imported layout values.
+ */
+export const GRID_COLUMN_OPTIONS = [4, 5, 6, 7, 8, 9, 10];
+export const GRID_ROW_OPTIONS = [6, 8, 10, 12, 14, 16];
+export const NUMBER_COLUMN_OPTIONS = [8, 10, 12, 14, 16];
+export const NUMBER_ROW_OPTIONS = [8, 10, 12, 14, 16, 18, 20, 24];
+
+export const DEFAULT_LAYOUTS = {
+  grid: { columns: 6, rows: 12 },
+  numbers: { columns: 10, rows: 16 },
+} as const;
+

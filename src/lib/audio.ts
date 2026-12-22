@@ -2,7 +2,7 @@ import {
   MAX_DURATION_SECONDS,
   MAX_FILE_MB,
 } from './constants';
-import { formatFileSize, isProbablySupportedAudio } from './format';
+import { encryptedMusicLabel, formatFileSize, isProbablySupportedAudio } from './format';
 
 export type DecodedAudio = {
   /** Mono, 22.05 kHz samples ready for Basic Pitch. */
@@ -49,6 +49,12 @@ export async function decodeAudioFile(
   if (!file.size) throw new Error('这个文件是空的，请重新选择。');
   if (file.size > MAX_FILE_MB * 1024 * 1024) {
     throw new Error(`文件有 ${formatFileSize(file.size)}，超过 ${MAX_FILE_MB} MB 上限。请先压缩或截取要扒谱的片段。`);
+  }
+  const encrypted = encryptedMusicLabel(file.name);
+  if (encrypted) {
+    throw new Error(
+      `检测到 ${encrypted}，浏览器无法解码这种受保护的缓存。请先在音乐 App 内把你有权使用的歌曲导出为普通 MP3 / WAV / M4A，再回到这里选择；本工具不支持绕过版权保护。`,
+    );
   }
   if (!isProbablySupportedAudio(file)) {
     throw new Error('这不是受支持的音频格式。请选择 MP3 / WAV / M4A / AAC / OGG / OPUS / FLAC / MP4 文件。');
