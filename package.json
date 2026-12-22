@@ -1,14 +1,39 @@
 {
-  "name": "pocketscore-e2e",
+  "name": "starlight-score",
   "private": true,
-  "version": "1.0.0-a",
-  "description": "Playwright end-to-end tests for the PocketScore AI workstation",
+  "version": "0.1.0",
+  "description": "星弦：浏览器本地运行的音频转光遇 15 键乐谱工具（AI 听音 + 键位谱/数字谱 + SkyStudio 导出）",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
-    "e2e": "playwright test",
-    "e2e:report": "playwright show-report tests/e2e/report"
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc -b --pretty false",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "lint": "oxlint"
+  },
+  "dependencies": {
+    "@spotify/basic-pitch": "^1.0.1",
+    "@tonejs/midi": "^2.0.28",
+    "lucide-react": "^1.95.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   },
   "devDependencies": {
-    "@playwright/test": "^1.47.0",
-    "typescript": "^5.5.4"
+    "@testing-library/jest-dom": "^8.0.0",
+    "@testing-library/react": "^16.3.3",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "jsdom": "^31.3.0",
+    "oxlint": "^1.98.0",
+    "typescript": "~7.1.2",
+    "vite": "^8.4.5",
+    "vitest": "^5.1.2"
   }
 }

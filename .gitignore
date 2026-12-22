@@ -1,75 +1,32 @@
-# ---- Python ----
-__pycache__/
-*.py[cod]
-*.egg-info/
-.venv/
-venv/
-.pytest_cache/
-.ruff_cache/
-.mypy_cache/
-.coverage
-htmlcov/
-
-# ---- Node ----
-node_modules/
-dist/
-dist-ssr/
-.vite/
-npm-debug.log*
-pnpm-debug.log*
-.npm-cache/
-
-# ---- Local toolchain caches (never commit) ----
-.pip-cache/
-.playwright/
-playwright-report/
-test-results/
-blob-report/
-.run/
-
-# ---- Playwright HTML report (generated) ----
-tests/e2e/report/
-
-# ---- PocketScore runtime data (never committed) ----
-backend/data/
-data/
-*.db
-*.db-wal
-*.db-shm
-*.sqlite
-*.sqlite3
-uploads/
-storage/
-
-# ---- Secrets / local config ----
-.env
-.env.*
-!.env.example
-*.pem
-*.key
-secrets/
-
-# ---- Tests / tooling artefacts ----
-playwright-report/
-test-results/
-blob-report/
-.playwright/
-coverage/
+# Logs
+logs
 *.log
-# pytest temp dirs (basetemp is pinned in backend/pytest.ini)
-pytest-of-*/
-.pytest-tmp/
-backend/pytest-of-*/
-backend/.pytest-tmp/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
 
-# ---- Private keys (Apple .p8, TLS certs) ----
-*.p8
-*.p12
+node_modules
+dist
+dist-ssr
+*.local
 
-# ---- OS / editor ----
-.DS_Store
-Thumbs.db
-desktop.ini
-.idea/
+# Editor directories and files
 .vscode/*
 !.vscode/extensions.json
+.idea
+.DS_Store
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+
+# Test and coverage output
+coverage
+playwright-report
+test-results
+
+# Local notes and temporary artifacts
+*.tsbuildinfo

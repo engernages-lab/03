@@ -1,0 +1,431 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { CheckCircle2, Info, TriangleAlert } from 'lucide-react';
+import { Hero } from './components/Hero';
+import { HowItWorks } from './components/HowItWorks';
+import { Library } from './components/Library';
+import { ProcessingPanel } from './components/ProcessingPanel';
+import { ResultWorkspace } from './components/ResultWorkspace';
+import { SiteFooter } from './components/SiteFooter';
+import { SiteHeader } from './components/SiteHeader';
+import { UploadPanel } from './components/UploadPanel';
+import { useScorePlayer } from './hooks/useScorePlayer';
+import { decodeAudioFile } from './lib/audio';
+import {
+  DEFAULT_SETTINGS,
+  LIBRARY_LIMIT,
+} from './lib/constants';
+import {
+  bytesToArrayBuffer,
+  canvasToPngBlob,
+  downloadBlob,
+} from './lib/download';
+import { createScoreCanvas } from './lib/canvas';
+import {
+  clamp,
+  getErrorMessage,
+  safeDownloadName,
+  titleFromFileName,
+} from './lib/format';
+import { buildScoreGroups } from './lib/scoreLayout';
+import { adaptRawNotes, buildSkyStudioBytes } from './lib/sky';
+import { loadLibrary, saveLibrary } from './lib/storage';
+import { transcribeAudio } from './lib/transcribe';
+import type {
+  PipelineStage,
+  ProcessingState,
+  ScoreRecord,
+  ScoreSettings,
+  ViewMode,
+} from './lib/types';
+
+type Phase = 'idle' | 'processing' | 'result';
+type ExportKind = 'txt' | 'png';
+type ToastTone = 'success' | 'error' | 'info';
+type ToastState = { id: number; message: string; tone: ToastTone };
+
+function createId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `score-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function App() {
+  const [library, setLibrary] = useState<ScoreRecord[]>(() => loadLibrary());
+  const [phase, setPhase] = useState<Phase>('idle');
+  const [currentId, setCurrentId] = useState<string | null>(null);
+  const [processing, setProcessing] = useState<ProcessingState | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [viewMode, setViewMode] = useState<ViewMode>('grid');
+  const [adapting, setAdapting] = useState(false);
+  const [exporting, setExporting] = useState<ExportKind | null>(null);
+  const [demoBusy, setDemoBusy] = useState(false);
+  const [toast, setToast] = useState<ToastState | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+  const pipelineBusyRef = useRef(false);
+  const storageWarnedRef = useRef(false);
+
+  const current = useMemo(
+    () => library.find((score) => score.id === currentId) ?? null,
+    [library, currentId],
+  );
+
+  const currentNotes = current?.notes;
+  const groups = useMemo(
+    () => (currentNotes ? buildScoreGroups(currentNotes) : null),
+    [currentNotes],
+  );
+
+  const showToast = useCallback((message: string, tone: ToastTone = 'info') => {
+    if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+    const id = Date.now() + Math.random();
+    setToast({ id, message, tone });
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast((active) => (active && active.id === id ? null : active));
+      toastTimerRef.current = null;
+    }, 3600);
+  }, []);
+
+  useEffect(() => {
+    const saved = saveLibrary(library);
+    if (!saved && library.length > 0 && !storageWarnedRef.current) {
+      storageWarnedRef.current = true;
+      showToast('浏览器本地存储不可用，刷新后乐谱将不会保留。', 'error');
+    }
+  }, [library, showToast]);
+
+  useEffect(() => () => {
+    if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+  }, []);
+
+  const handlePlayerError = useCallback(
+    (message: string) => showToast(message, 'error'),
+    [showToast],
+  );
+  const player = useScorePlayer(groups, handlePlayerError);
+
+  const patchScore = useCallback((id: string, patch: Partial<ScoreRecord>) => {
+    setLibrary((previous) =>
+      previous.map((score) => (score.id === id ? { ...score, ...patch } : score)),
+    );
+  }, []);
+
+  const scrollToStudio = useCallback(() => {
+    window.setTimeout(() => {
+      document.getElementById('studio')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 40);
+  }, []);
+
+  const runPipeline = useCallback(
+    async (file: File, displayTitle?: string) => {
+      if (pipelineBusyRef.current) return;
+      pipelineBusyRef.current = true;
+      const title = (displayTitle ?? titleFromFileName(file.name)).slice(0, 60) || '未命名乐谱';
+
+      setError(null);
+      setPhase('processing');
+      setProcessing({
+        fileName: file.name,
+        fileSize: file.size,
+        title,
+        stage: 0,
+        percent: 0,
+      });
+      scrollToStudio();
+
+      const setStage = (stage: PipelineStage, percent: number) => {
+        setProcessing((previous) =>
+          previous ? { ...previous, stage, percent: clamp(percent, 0, 100) } : previous,
+        );
+      };
+
+      try {
+        const decoded = await decodeAudioFile(file, (percent) => {
+          setStage(0, percent * 0.08);
+        });
+
+        setStage(1, 9);
+        const { notes: rawNotes } = await transcribeAudio(
+          decoded.samples,
+          (percent) => setStage(1, 9 + percent * 72),
+        );
+
+        setStage(2, 82);
+        const adapted = await adaptRawNotes(
+          rawNotes,
+          title,
+          '',
+          { ...DEFAULT_SETTINGS },
+        );
+        setStage(3, 97);
+
+        const record: ScoreRecord = {
+          id: createId(),
+          title,
+          author: '',
+          sourceName: file.name,
+          createdAt: new Date().toISOString(),
+          durationMs: Math.round(decoded.durationSeconds * 1000),
+          rawCount: rawNotes.length,
+          notes: adapted.notes,
+          info: adapted.info,
+          settings: { ...DEFAULT_SETTINGS },
+          rawNotes,
+        };
+
+        setLibrary((previous) => [record, ...previous].slice(0, LIBRARY_LIMIT));
+        setCurrentId(record.id);
+        setViewMode('grid');
+        setProcessing(null);
+        setPhase('result');
+        showToast('乐谱已生成，并自动存入「我的乐谱」。', 'success');
+      } catch (caught) {
+        setProcessing(null);
+        setPhase('idle');
+        setError(getErrorMessage(caught));
+        scrollToStudio();
+      } finally {
+        pipelineBusyRef.current = false;
+      }
+    },
+    [scrollToStudio, showToast],
+  );
+
+  const handleFile = useCallback(
+    (file: File) => {
+      if (pipelineBusyRef.current) return;
+      void runPipeline(file);
+    },
+    [runPipeline],
+  );
+
+  const handleDemo = useCallback(async () => {
+    if (demoBusy || pipelineBusyRef.current) return;
+    setDemoBusy(true);
+    setError(null);
+    setCurrentId(null);
+    setPhase('processing');
+    setProcessing({
+      fileName: 'C 大调示例曲.mp3',
+      fileSize: 0,
+      title: 'C 大调示例曲',
+      stage: 0,
+      percent: 0,
+    });
+    scrollToStudio();
+
+    try {
+      const response = await fetch(new URL('demo-c-major.mp3', document.baseURI).href);
+      if (!response.ok) throw new Error('示例音频加载失败，请检查网络后重试。');
+      const blob = await response.blob();
+      if (!blob.size) throw new Error('示例音频是空文件，请稍后重试。');
+      const file = new File([blob], 'C 大调示例曲.mp3', {
+        type: blob.type || 'audio/mpeg',
+      });
+      await runPipeline(file, 'C 大调示例曲');
+    } catch (caught) {
+      setProcessing(null);
+      setPhase('idle');
+      setError(getErrorMessage(caught));
+    } finally {
+      setDemoBusy(false);
+    }
+  }, [demoBusy, runPipeline, scrollToStudio]);
+
+  const handleTitleChange = useCallback(
+    (title: string) => {
+      if (currentId) patchScore(currentId, { title });
+    },
+    [currentId, patchScore],
+  );
+
+  const handleAuthorChange = useCallback(
+    (author: string) => {
+      if (currentId) patchScore(currentId, { author });
+    },
+    [currentId, patchScore],
+  );
+
+  const handleSettingsChange = useCallback(
+    async (next: ScoreSettings) => {
+      if (!current || adapting) return;
+      setAdapting(true);
+      player.stop();
+      try {
+        const adapted = await adaptRawNotes(current.rawNotes, current.title, current.author, next);
+        patchScore(current.id, {
+          notes: adapted.notes,
+          info: adapted.info,
+          settings: next,
+        });
+        showToast('已按新的适配设置重新生成谱面。', 'success');
+      } catch (caught) {
+        showToast(getErrorMessage(caught), 'error');
+      } finally {
+        setAdapting(false);
+      }
+    },
+    [adapting, current, patchScore, player, showToast],
+  );
+
+  const handleReset = useCallback(() => {
+    setCurrentId(null);
+    setPhase('idle');
+    setError(null);
+    setProcessing(null);
+    setAdapting(false);
+    setExporting(null);
+    scrollToStudio();
+  }, [scrollToStudio]);
+
+  const handleOpenScore = useCallback(
+    (score: ScoreRecord) => {
+      setError(null);
+      setProcessing(null);
+      setAdapting(false);
+      setViewMode('grid');
+      setCurrentId(score.id);
+      setPhase('result');
+      scrollToStudio();
+    },
+    [scrollToStudio],
+  );
+
+  const handleDeleteScore = useCallback(
+    (id: string) => {
+      setLibrary((previous) => previous.filter((score) => score.id !== id));
+      if (currentId === id) {
+        setCurrentId(null);
+        setPhase('idle');
+        setProcessing(null);
+        setAdapting(false);
+      }
+      showToast('已从「我的乐谱」删除。', 'info');
+    },
+    [currentId, showToast],
+  );
+
+  const handleExportTxt = useCallback(async () => {
+    if (!current || exporting) return;
+    setExporting('txt');
+    try {
+      const bytes = await buildSkyStudioBytes(current);
+      const blob = new Blob([bytesToArrayBuffer(bytes)], {
+        type: 'text/plain;charset=utf-16le',
+      });
+      downloadBlob(blob, `${safeDownloadName(current.title)}-SkyStudio.txt`);
+      showToast('已导出 SkyStudio 琴谱（UTF-16LE .txt），可直接导入。', 'success');
+    } catch (caught) {
+      showToast(getErrorMessage(caught), 'error');
+    } finally {
+      setExporting(null);
+    }
+  }, [current, exporting, showToast]);
+
+  const handleExportPng = useCallback(async () => {
+    if (!current || !groups || exporting) return;
+    setExporting('png');
+    try {
+      const { canvas } = createScoreCanvas(current, groups, viewMode, { scale: 2 });
+      const blob = await canvasToPngBlob(canvas);
+      const label = viewMode === 'grid' ? '键位谱' : '数字谱';
+      downloadBlob(blob, `${safeDownloadName(current.title)}-${label}.png`);
+      showToast(`已导出${label} PNG 长图。`, 'success');
+    } catch (caught) {
+      showToast(getErrorMessage(caught), 'error');
+    } finally {
+      setExporting(null);
+    }
+  }, [current, exporting, groups, showToast, viewMode]);
+
+  const heroDemoBusy = demoBusy;
+  const heroDemoDisabled = phase === 'processing';
+  const currentForLibrary = phase === 'result' ? currentId : null;
+
+  return (
+    <div className="app-shell" id="top">
+      <SiteHeader />
+      <main>
+        <Hero onDemo={handleDemo} demoBusy={heroDemoBusy} demoDisabled={heroDemoDisabled} />
+
+        <section className="studio-section container" id="studio">
+          <div className="section-heading section-heading-compact">
+            <span className="eyebrow">创作台</span>
+            <h2>AI 扒谱工作台</h2>
+            <p>把音频变成光遇 15 键乐谱，全程在浏览器里完成。</p>
+          </div>
+
+          {phase === 'idle' && (
+            <UploadPanel
+              error={error}
+              onFile={handleFile}
+              onDemo={() => {
+                void handleDemo();
+              }}
+              demoBusy={demoBusy}
+              onDismissError={() => setError(null)}
+            />
+          )}
+
+          {phase === 'processing' && processing && <ProcessingPanel state={processing} />}
+
+          {phase === 'result' && current && groups && (
+            <ResultWorkspace
+              score={current}
+              groups={groups}
+              mode={viewMode}
+              player={player}
+              adapting={adapting}
+              exporting={exporting}
+              onModeChange={setViewMode}
+              onTitleChange={handleTitleChange}
+              onAuthorChange={handleAuthorChange}
+              onSettingsChange={(settings) => {
+                void handleSettingsChange(settings);
+              }}
+              onReset={handleReset}
+              onExportTxt={() => {
+                void handleExportTxt();
+              }}
+              onExportPng={() => {
+                void handleExportPng();
+              }}
+            />
+          )}
+        </section>
+
+        <section className="library-section container" id="library">
+          <div className="section-heading section-heading-compact">
+            <span className="eyebrow">AI 曲库</span>
+            <h2>我的乐谱</h2>
+            <p>保存在这台设备的浏览器里，最多保留最近 {LIBRARY_LIMIT} 份，不需要登录。</p>
+          </div>
+          <Library
+            scores={library}
+            currentId={currentForLibrary}
+            onOpen={handleOpenScore}
+            onDelete={handleDeleteScore}
+          />
+        </section>
+
+        <HowItWorks />
+      </main>
+      <SiteFooter />
+
+      {toast && (
+        <div className={`toast toast-${toast.tone}`} role="status" aria-live="polite">
+          {toast.tone === 'success' ? (
+            <CheckCircle2 size={18} aria-hidden="true" />
+          ) : toast.tone === 'error' ? (
+            <TriangleAlert size={18} aria-hidden="true" />
+          ) : (
+            <Info size={18} aria-hidden="true" />
+          )}
+          <span>{toast.message}</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default App;
