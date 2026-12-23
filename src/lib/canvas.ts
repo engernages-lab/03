@@ -1,13 +1,20 @@
 import { KEY_LABELS } from './constants';
 import { formatDuration, formatTranspose } from './format';
-import type { NoteColumn, ScoreColumn, ScoreGroups } from './scoreLayout';
+import type { ScoreColumn, ScoreGroups } from './scoreLayout';
 import type { ModePageLayout, ScorePaletteName, ScoreRecord, ViewMode } from './types';
 
 export const PAGE_PAD_X = 48;
 export const PAGE_HEADER_HEIGHT = 132;
 export const PAGE_FOOTER_HEIGHT = 46;
 export const GRID_PAGE_WIDTH = 1320;
-export const NUMBER_PAGE_WIDTH = 1200;
+export const NUMBER_PAGE_WIDTH = 1280;
+export const NUMBER_COLUMNS_PER_MEASURE = 4;
+
+const NUMBER_FONT_SIZE = 26;
+const NUMBER_LINE_HEIGHT = 32;
+const NUMBER_DOT_SPACE = 12;
+const NUMBER_ROW_PAD = 8;
+const NUMBER_INNER_PAD = 10;
 
 const FONT_STACK =
   '"MiSans", "HarmonyOS Sans SC", "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif';
@@ -16,7 +23,6 @@ const INK = '#2c1d40';
 
 export type PaletteColors = {
   brand: string;
-  primary: string;
   meta: string;
   litFrom: string;
   litTo: string;
@@ -29,8 +35,6 @@ export type PaletteColors = {
   unlitFill: string;
   unlitBorder: string;
   unlitText: string;
-  noteFill: string;
-  noteBorder: string;
   restFill: string;
   restBorder: string;
   restText: string;
@@ -38,17 +42,19 @@ export type PaletteColors = {
   rowTime: string;
   footerText: string;
   divider: string;
+  numericInk: string;
+  numericMuted: string;
 };
 
 /**
- * Both score palettes are deliberately mono-accent: neutral cells and boxes
- * plus one note color. Pink follows the app's brand; blue is a calmer option
- * for sharing or projecting.
+ * Both score palettes are deliberately mono-accent: neutral cells/boxes plus
+ * one note color. The grid view uses `litFrom/litTo`; the numbered (jianpu)
+ * view uses `numericInk` on white. Empty cells and bars are never recolored by
+ * octave, so a sheet never turns into a rainbow of rows.
  */
 export const SCORE_PALETTES: Record<ScorePaletteName, PaletteColors> = {
   pink: {
     brand: '#e84888',
-    primary: '#d93c82',
     meta: '#8f7b9f',
     litFrom: '#ff8fbd',
     litTo: '#ef4d91',
@@ -61,8 +67,6 @@ export const SCORE_PALETTES: Record<ScorePaletteName, PaletteColors> = {
     unlitFill: '#f7f3fa',
     unlitBorder: '#e9e1f0',
     unlitText: '#b0a3bd',
-    noteFill: '#fff8fb',
-    noteBorder: '#f0dce8',
     restFill: '#fbf8fd',
     restBorder: '#d8cde2',
     restText: '#b0a3bd',
@@ -70,10 +74,11 @@ export const SCORE_PALETTES: Record<ScorePaletteName, PaletteColors> = {
     rowTime: '#ab9cb9',
     footerText: '#a28eb3',
     divider: 'rgba(120, 80, 150, 0.14)',
+    numericInk: '#9f2555',
+    numericMuted: '#7b606d',
   },
   blue: {
     brand: '#3f7ff0',
-    primary: '#2f6bd8',
     meta: '#8794ac',
     litFrom: '#86bdff',
     litTo: '#3d7ef0',
@@ -86,15 +91,15 @@ export const SCORE_PALETTES: Record<ScorePaletteName, PaletteColors> = {
     unlitFill: '#f4f6fb',
     unlitBorder: '#e3e8f1',
     unlitText: '#a5afc2',
-    noteFill: '#f8fbff',
-    noteBorder: '#dce6f7',
     restFill: '#f8fafe',
     restBorder: '#cfd9ec',
     restText: '#a1adc2',
-    highlight: '#2f70e8',
+    highlight: '#2f6fe6',
     rowTime: '#9eacc3',
     footerText: '#93a3bd',
     divider: 'rgba(75, 105, 160, 0.14)',
+    numericInk: '#245ab8',
+    numericMuted: '#60708d',
   },
 };
 
@@ -112,6 +117,11 @@ export type PageStyle = {
   cellSize: number;
   cellGap: number;
   gridFontSize: number;
+  measuresPerRow: number;
+  chordRows: number;
+  numberFontSize: number;
+  numberLineHeight: number;
+  numberDotSpace: number;
 };
 
 export type ScorePageLayout = {
@@ -131,7 +141,27 @@ function clampNumber(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
 
-function computePageStyle(mode: ViewMode, config: ModePageLayout): PageStyle {
+function maxChordIn(columns: ScoreColumn[]): number {
+  let max = 0;
+  for (const column of columns) {
+    if (column.kind === 'notes' && column.notes.length > max) max = column.notes.length;
+  }
+  return max;
+}
+
+function eventsPerPage(mode: ViewMode, config: ModePageLayout): number {
+  const columns = Math.max(1, config.columns);
+  const rows = Math.max(1, config.rows);
+  return mode === 'numbers'
+    ? columns * NUMBER_COLUMNS_PER_MEASURE * rows
+    : columns * rows;
+}
+
+function computePageStyle(
+  mode: ViewMode,
+  config: ModePageLayout,
+  maxChord: number,
+): PageStyle {
   const columns = Math.max(1, config.columns);
   const rows = Math.max(1, config.rows);
 
@@ -155,23 +185,36 @@ function computePageStyle(mode: ViewMode, config: ModePageLayout): PageStyle {
       cellSize,
       cellGap,
       gridFontSize: clampNumber(Math.round(cellSize * 0.46), 9, 16),
+      measuresPerRow: 0,
+      chordRows: 0,
+      numberFontSize: 0,
+      numberLineHeight: 0,
+      numberDotSpace: 0,
     };
   }
 
-  const width = NUMBER_PAGE_WIDTH;
-  const slotWidth = (width - PAGE_PAD_X * 2) / columns;
-  const boxWidth = Math.max(44, Math.min(84, Math.floor(slotWidth - 12)));
-  const boxHeight = 60;
+  // Numbered notation: one visual measure holds four time columns. Pages use
+  // a fixed line height so every exported page has the same dimensions; the
+  // minimum three chord rows keeps the page proportioned like a printed
+  // music sheet even when a particular song is mostly single notes.
+  const chordRows = Math.max(3, maxChord);
+  const rowHeight =
+    NUMBER_ROW_PAD * 2 + NUMBER_DOT_SPACE + chordRows * NUMBER_LINE_HEIGHT;
   return {
-    width,
-    columnsPerRow: columns,
+    width: NUMBER_PAGE_WIDTH,
+    columnsPerRow: columns * NUMBER_COLUMNS_PER_MEASURE,
     rowsPerPage: rows,
-    rowHeight: 84,
-    boxWidth,
-    boxHeight,
+    rowHeight,
+    boxWidth: 0,
+    boxHeight: chordRows * NUMBER_LINE_HEIGHT + NUMBER_DOT_SPACE,
     cellSize: 0,
     cellGap: 0,
     gridFontSize: 0,
+    measuresPerRow: columns,
+    chordRows,
+    numberFontSize: NUMBER_FONT_SIZE,
+    numberLineHeight: NUMBER_LINE_HEIGHT,
+    numberDotSpace: NUMBER_DOT_SPACE,
   };
 }
 
@@ -180,8 +223,7 @@ export function getScorePageCount(
   mode: ViewMode,
   config: ModePageLayout,
 ): number {
-  const capacity = Math.max(1, config.columns * config.rows);
-  void mode;
+  const capacity = Math.max(1, eventsPerPage(mode, config));
   return Math.max(1, Math.ceil(groups.columns.length / capacity));
 }
 
@@ -191,11 +233,15 @@ export function buildScorePageLayout(
   config: ModePageLayout,
   pageIndex = 0,
 ): ScorePageLayout {
-  const capacity = Math.max(1, config.columns * config.rows);
+  const capacity = Math.max(1, eventsPerPage(mode, config));
   const pageCount = getScorePageCount(groups, mode, config);
-  const safePage = clampNumber(Math.floor(Number.isFinite(pageIndex) ? pageIndex : 0), 0, pageCount - 1);
+  const safePage = clampNumber(
+    Math.floor(Number.isFinite(pageIndex) ? pageIndex : 0),
+    0,
+    pageCount - 1,
+  );
   const pageStart = safePage * capacity;
-  const style = computePageStyle(mode, config);
+  const style = computePageStyle(mode, config, maxChordIn(groups.columns));
   return {
     mode,
     pageIndex: safePage,
@@ -210,12 +256,43 @@ export function buildScorePageLayout(
   };
 }
 
-/** Rectangle of a column within the current page (local index, 0-based). */
+/**
+ * Rectangle used for the playback highlight (and grid-cell placement). In the
+ * numbered view one column is a single digit slot inside its visual measure;
+ * its exact rectangle depends on how many columns share that measure.
+ */
 export function getPageColumnRect(
   localIndex: number,
   layout: ScorePageLayout,
 ): { x: number; y: number; width: number; height: number } {
   const { style } = layout;
+  if (layout.mode === 'numbers') {
+    const measureIndex = Math.floor(localIndex / NUMBER_COLUMNS_PER_MEASURE);
+    const withinMeasure = localIndex % NUMBER_COLUMNS_PER_MEASURE;
+    const row = Math.floor(measureIndex / style.measuresPerRow);
+    const measureInRow = measureIndex % style.measuresPerRow;
+    const measureWidth = (layout.width - PAGE_PAD_X * 2) / style.measuresPerRow;
+    const measureColumns = layout.columns.slice(
+      measureIndex * NUMBER_COLUMNS_PER_MEASURE,
+      measureIndex * NUMBER_COLUMNS_PER_MEASURE + NUMBER_COLUMNS_PER_MEASURE,
+    );
+    const slots = Math.max(1, measureColumns.length);
+    const slotWidth = (measureWidth - NUMBER_INNER_PAD * 2) / slots;
+    const centerX =
+      PAGE_PAD_X +
+      measureInRow * measureWidth +
+      NUMBER_INNER_PAD +
+      (withinMeasure + 0.5) * slotWidth;
+    const rowTop = PAGE_HEADER_HEIGHT + row * style.rowHeight;
+    const width = Math.min(46, Math.max(22, slotWidth * 0.68));
+    return {
+      x: centerX - width / 2,
+      y: rowTop + 5,
+      width,
+      height: style.rowHeight - 10,
+    };
+  }
+
   const row = Math.floor(localIndex / style.columnsPerRow);
   const column = localIndex % style.columnsPerRow;
   const slotWidth = (layout.width - PAGE_PAD_X * 2) / style.columnsPerRow;
@@ -266,7 +343,7 @@ function fitText(
   return { text: `${candidate}…`, size: minimumSize };
 }
 
-function drawHeader(
+function drawGridHeader(
   ctx: CanvasRenderingContext2D,
   score: ScoreRecord,
   layout: ScorePageLayout,
@@ -279,8 +356,7 @@ function drawHeader(
   ctx.font = `700 14px ${FONT_STACK}`;
   ctx.fillText('✦ 星弦 · 光遇 AI 扒谱', PAGE_PAD_X, 34);
 
-  const modeLabel = layout.mode === 'grid' ? '键位谱' : '数字谱';
-  const badge = `光遇 15 键 · ${modeLabel} · 第 ${layout.pageIndex + 1} / ${layout.pageCount} 页`;
+  const badge = `光遇 15 键 · 键位谱 · 第 ${layout.pageIndex + 1} / ${layout.pageCount} 页`;
   ctx.font = `600 12px ${FONT_STACK}`;
   const badgeWidth = Math.ceil(ctx.measureText(badge).width) + 24;
   const badgeX = layout.width - PAGE_PAD_X - badgeWidth;
@@ -323,6 +399,59 @@ function drawHeader(
   ctx.beginPath();
   ctx.moveTo(PAGE_PAD_X, 123);
   ctx.lineTo(layout.width - PAGE_PAD_X, 123);
+  ctx.stroke();
+}
+
+/**
+ * Header for the numbered sheet, modelled on a printed jianpu page:
+ * centered title, page count at left, author + avatar at right, hairline rule.
+ */
+function drawNumberHeader(
+  ctx: CanvasRenderingContext2D,
+  score: ScoreRecord,
+  layout: ScorePageLayout,
+  palette: PaletteColors,
+): void {
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'alphabetic';
+
+  const title = score.title.trim() || '未命名乐谱';
+  const fitted = fitText(ctx, title, layout.width - PAGE_PAD_X * 2, 38, 20, 800);
+  ctx.fillStyle = palette.numericInk;
+  ctx.font = `800 ${fitted.size}px ${FONT_STACK}`;
+  ctx.fillText(fitted.text, layout.width / 2, 58);
+
+  ctx.textAlign = 'left';
+  ctx.font = `500 15px ${FONT_STACK}`;
+  ctx.fillStyle = palette.numericMuted;
+  ctx.fillText(`第 ${layout.pageIndex + 1} 页 / 共 ${layout.pageCount} 页`, PAGE_PAD_X, 101);
+
+  const author = score.author.trim() || '星弦';
+  ctx.font = `600 15px ${FONT_STACK}`;
+  const nameWidth = ctx.measureText(author).width;
+  const nameX = layout.width - PAGE_PAD_X - nameWidth;
+  ctx.fillStyle = palette.numericMuted;
+  ctx.fillText(author, nameX, 101);
+
+  const avatarRadius = 12;
+  const avatarCenterX = nameX - avatarRadius - 8;
+  ctx.beginPath();
+  ctx.arc(avatarCenterX, 95, avatarRadius, 0, Math.PI * 2);
+  ctx.fillStyle = palette.badgeFill;
+  ctx.fill();
+  ctx.fillStyle = palette.numericInk;
+  ctx.font = `700 13px ${FONT_STACK}`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(Array.from(author)[0] || '星', avatarCenterX, 96);
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'alphabetic';
+
+  ctx.strokeStyle = palette.divider;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(PAGE_PAD_X, 116);
+  ctx.lineTo(layout.width - PAGE_PAD_X, 116);
   ctx.stroke();
 }
 
@@ -379,88 +508,51 @@ function drawGridColumn(
   }
 }
 
-function drawNumbersColumn(
+/**
+ * One numbered-notation column: digit plus octave dots, chords stacked
+ * top-to-bottom (highest note on the main line, lower notes beneath).
+ */
+function drawJianpuColumn(
   ctx: CanvasRenderingContext2D,
-  rect: { x: number; y: number; width: number; height: number },
-  column: NoteColumn,
+  column: ScoreColumn,
+  centerX: number,
+  topCenterY: number,
   palette: PaletteColors,
+  style: PageStyle,
 ): void {
-  roundedRect(ctx, rect.x, rect.y, rect.width, rect.height, 12);
-  ctx.fillStyle = palette.noteFill;
-  ctx.fill();
-  ctx.strokeStyle = palette.noteBorder;
-  ctx.lineWidth = 1.2;
-  ctx.stroke();
-
-  const notes = column.notes;
-  const centerX = rect.x + rect.width / 2;
-  const centerY = rect.y + rect.height / 2;
-  const singleFont = clampNumber(Math.round(rect.width * 0.4), 18, 30);
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
 
-  if (notes.length === 1) {
-    ctx.fillStyle = palette.primary;
-    ctx.font = `700 ${singleFont}px ${FONT_STACK}`;
-    ctx.fillText(KEY_LABELS[notes[0].key] ?? '?', centerX, centerY + 1);
+  if (column.kind === 'rest') {
+    ctx.fillStyle = palette.numericMuted;
+    ctx.font = `500 ${style.numberFontSize}px ${FONT_STACK}`;
+    ctx.fillText('0', centerX, topCenterY + 1);
     return;
   }
 
-  if (notes.length <= 4) {
-    const scale = notes.length === 2 ? 0.72 : notes.length === 3 ? 0.6 : 0.52;
-    const fontSize = Math.max(12, Math.round(singleFont * scale));
-    const lineHeight = fontSize + 2;
-    const totalHeight = (notes.length - 1) * lineHeight;
-    const startY = centerY - totalHeight / 2;
-    ctx.font = `700 ${fontSize}px ${FONT_STACK}`;
-    notes.forEach((note, index) => {
-      ctx.fillStyle = palette.primary;
-      ctx.fillText(KEY_LABELS[note.key] ?? '?', centerX, startY + index * lineHeight + 0.5);
-    });
-    return;
-  }
+  const ordered = [...column.notes].sort((a, b) => b.key - a.key);
+  ctx.fillStyle = palette.numericInk;
+  ctx.font = `700 ${style.numberFontSize}px ${FONT_STACK}`;
 
-  // Dense chords (only possible with "unlimited" polyphony): two columns and
-  // shrink until every label still fits inside the box.
-  const rows = Math.ceil(notes.length / 2);
-  const fontSize = Math.max(8, Math.min(11, Math.floor((rect.height - 8) / rows)));
-  const lineHeight = fontSize + 1;
-  const totalHeight = (rows - 1) * lineHeight;
-  const startY = centerY - totalHeight / 2;
-  ctx.font = `700 ${fontSize}px ${FONT_STACK}`;
-  notes.forEach((note, index) => {
-    const col = index % 2;
-    const row = Math.floor(index / 2);
-    ctx.fillStyle = palette.primary;
-    ctx.fillText(
-      KEY_LABELS[note.key] ?? '?',
-      centerX + (col === 0 ? -rect.width * 0.22 : rect.width * 0.22),
-      startY + row * lineHeight + 0.5,
-    );
+  ordered.forEach((note, index) => {
+    const digit = (note.key % 7) + 1;
+    // C6 (key 14) is the only note two octaves above the base range.
+    const octaveDots = note.key >= 14 ? 2 : note.key >= 7 ? 1 : 0;
+    const centerY = topCenterY + index * style.numberLineHeight;
+    ctx.fillStyle = palette.numericInk;
+    ctx.fillText(String(digit), centerX, centerY + 1);
+
+    // Jianpu octave marks: small dots above the digit (one for 1', two for 1'').
+    for (let dot = 0; dot < octaveDots; dot += 1) {
+      ctx.beginPath();
+      ctx.arc(centerX, centerY - 19 - dot * 5.2, 2.1, 0, Math.PI * 2);
+      ctx.fillStyle = palette.numericInk;
+      ctx.fill();
+    }
   });
 }
 
-function drawRestNumberBox(
-  ctx: CanvasRenderingContext2D,
-  rect: { x: number; y: number; width: number; height: number },
-  palette: PaletteColors,
-): void {
-  roundedRect(ctx, rect.x, rect.y, rect.width, rect.height, 12);
-  ctx.fillStyle = palette.restFill;
-  ctx.fill();
-  ctx.setLineDash([5, 5]);
-  ctx.strokeStyle = palette.restBorder;
-  ctx.lineWidth = 1.3;
-  ctx.stroke();
-  ctx.setLineDash([]);
-  ctx.fillStyle = palette.restText;
-  ctx.font = `600 22px ${FONT_STACK}`;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText('0', rect.x + rect.width / 2, rect.y + rect.height / 2 + 1);
-}
-
-function drawContent(
+function drawGridContent(
   ctx: CanvasRenderingContext2D,
   layout: ScorePageLayout,
   palette: PaletteColors,
@@ -481,20 +573,72 @@ function drawContent(
 
   layout.columns.forEach((column, localIndex) => {
     const rect = getPageColumnRect(localIndex, layout);
-    if (layout.mode === 'grid') {
-      drawGridColumn(
-        ctx,
-        rect,
-        column.kind === 'notes' ? new Set(column.notes.map((note) => note.key)) : null,
-        style,
-        palette,
-      );
-    } else if (column.kind === 'notes') {
-      drawNumbersColumn(ctx, rect, column, palette);
-    } else {
-      drawRestNumberBox(ctx, rect, palette);
-    }
+    drawGridColumn(
+      ctx,
+      rect,
+      column.kind === 'notes' ? new Set(column.notes.map((note) => note.key)) : null,
+      style,
+      palette,
+    );
   });
+}
+
+function drawNumberContent(
+  ctx: CanvasRenderingContext2D,
+  layout: ScorePageLayout,
+  palette: PaletteColors,
+): void {
+  const { style } = layout;
+  const measureWidth = (layout.width - PAGE_PAD_X * 2) / style.measuresPerRow;
+  const measuresOnPage = Math.ceil(layout.columns.length / NUMBER_COLUMNS_PER_MEASURE);
+
+  // Numbers, with bar lines drawn afterwards so they frame each measure.
+  for (let measure = 0; measure < measuresOnPage; measure += 1) {
+    const row = Math.floor(measure / style.measuresPerRow);
+    const measureInRow = measure % style.measuresPerRow;
+    const measureStartX = PAGE_PAD_X + measureInRow * measureWidth;
+    const rowTop = PAGE_HEADER_HEIGHT + row * style.rowHeight;
+    const topCenterY =
+      rowTop + NUMBER_ROW_PAD + style.numberDotSpace + style.numberFontSize / 2;
+    const columns = layout.columns.slice(
+      measure * NUMBER_COLUMNS_PER_MEASURE,
+      measure * NUMBER_COLUMNS_PER_MEASURE + NUMBER_COLUMNS_PER_MEASURE,
+    );
+    if (!columns.length) continue;
+
+    // Full measures have four slots; a short final measure centers its notes
+    // inside the same bar width instead of leaving an empty gap on one side.
+    const slotWidth = (measureWidth - NUMBER_INNER_PAD * 2) / columns.length;
+    columns.forEach((column, index) => {
+      const centerX =
+        measureStartX + NUMBER_INNER_PAD + (index + 0.5) * slotWidth;
+      drawJianpuColumn(ctx, column, centerX, topCenterY, palette, style);
+    });
+  }
+
+  // Vertical measure bars, as on a printed jianpu sheet.
+  ctx.save();
+  ctx.strokeStyle = palette.numericInk;
+  ctx.lineWidth = 2.6;
+  ctx.lineCap = 'round';
+  const rowsOnPage = Math.ceil(measuresOnPage / style.measuresPerRow);
+  for (let row = 0; row < rowsOnPage; row += 1) {
+    const measuresInRow = Math.min(
+      style.measuresPerRow,
+      measuresOnPage - row * style.measuresPerRow,
+    );
+    const rowTop = PAGE_HEADER_HEIGHT + row * style.rowHeight;
+    const y1 = rowTop + 6;
+    const y2 = rowTop + style.rowHeight - 6;
+    for (let measure = 0; measure <= measuresInRow; measure += 1) {
+      const x = PAGE_PAD_X + measure * measureWidth;
+      ctx.beginPath();
+      ctx.moveTo(x, y1);
+      ctx.lineTo(x, y2);
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
 }
 
 function drawActiveColumn(
@@ -508,15 +652,15 @@ function drawActiveColumn(
   const rect = getPageColumnRect(localIndex, layout);
   ctx.save();
   ctx.shadowColor = palette.highlight;
-  ctx.shadowBlur = 16;
-  roundedRect(ctx, rect.x - 4, rect.y - 4, rect.width + 8, rect.height + 8, 15);
+  ctx.shadowBlur = 12;
+  roundedRect(ctx, rect.x, rect.y, rect.width, rect.height, 13);
   ctx.strokeStyle = palette.highlight;
-  ctx.lineWidth = 3;
+  ctx.lineWidth = 2.4;
   ctx.stroke();
   ctx.restore();
 }
 
-function drawFooter(
+function drawGridFooter(
   ctx: CanvasRenderingContext2D,
   layout: ScorePageLayout,
   palette: PaletteColors,
@@ -540,6 +684,22 @@ function drawFooter(
   );
 }
 
+function drawNumberFooter(
+  ctx: CanvasRenderingContext2D,
+  layout: ScorePageLayout,
+  palette: PaletteColors,
+): void {
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'middle';
+  ctx.font = `600 14px ${FONT_STACK}`;
+  ctx.fillStyle = palette.numericInk;
+  ctx.fillText(
+    '✦ 星弦 AI 扒谱生成',
+    layout.width - PAGE_PAD_X,
+    layout.height - PAGE_FOOTER_HEIGHT / 2,
+  );
+}
+
 /**
  * Draw one page of the score. `activeColumn` uses the score-wide column index
  * (the same index the audio player tracks); the renderer only highlights it
@@ -554,6 +714,20 @@ export function drawScorePage(
 ): void {
   const palette = paletteFor(paletteName);
   ctx.save();
+
+  if (layout.mode === 'numbers') {
+    // White, print-like numbered sheet. No paper glow so the maroon/blue
+    // digits and bar lines stay crisp when printed or screenshotted.
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, layout.width, layout.height);
+    drawNumberHeader(ctx, score, layout, palette);
+    drawNumberContent(ctx, layout, palette);
+    if (activeColumn !== null) drawActiveColumn(ctx, layout, activeColumn, palette);
+    drawNumberFooter(ctx, layout, palette);
+    ctx.restore();
+    return;
+  }
+
   ctx.fillStyle = palette.paper;
   ctx.fillRect(0, 0, layout.width, layout.height);
 
@@ -571,10 +745,10 @@ export function drawScorePage(
   ctx.fillStyle = glow;
   ctx.fillRect(0, 0, layout.width, PAGE_HEADER_HEIGHT + 180);
 
-  drawHeader(ctx, score, layout, palette);
-  drawContent(ctx, layout, palette);
+  drawGridHeader(ctx, score, layout, palette);
+  drawGridContent(ctx, layout, palette);
   if (activeColumn !== null) drawActiveColumn(ctx, layout, activeColumn, palette);
-  drawFooter(ctx, layout, palette);
+  drawGridFooter(ctx, layout, palette);
   ctx.restore();
 }
 

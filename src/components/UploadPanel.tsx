@@ -152,7 +152,7 @@ export function UploadPanel({ error, onFile, onDemo, demoBusy, onDismissError }:
             </span>
             <div>
               <strong>试听与导出</strong>
-              <span>键位谱 / 数字谱按列×行分页，多页 PNG 自动打 ZIP，也可导出 SkyStudio .txt</span>
+              <span>键位谱按列×行、数字谱按小节×行分页，多页 PNG 自动打 ZIP，也可导出 SkyStudio .txt</span>
             </div>
           </div>
         </div>

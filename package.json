@@ -1,7 +1,7 @@
 {
   "name": "starlight-score",
   "private": true,
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "星弦：浏览器本地运行的音频转光遇 15 键乐谱工具（AI 听音 + 可调分页键位谱/数字谱 + SkyStudio 导出）",
   "type": "module",
   "engines": {

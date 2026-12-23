@@ -349,6 +349,10 @@ function App() {
       const config = layouts[viewMode];
       const pageCount = getScorePageCount(groups, viewMode, config);
       const label = viewMode === 'grid' ? '键位谱' : '数字谱';
+      const layoutLabel =
+        viewMode === 'numbers'
+          ? `每行 ${config.columns} 小节 × 每页 ${config.rows} 行`
+          : `每页 ${config.columns} 列 × ${config.rows} 行`;
       const baseName = `${safeDownloadName(current.title)}-${label}`;
 
       if (pageCount === 1) {
@@ -359,7 +363,7 @@ function App() {
         const blob = await canvasToPngBlob(canvas);
         downloadBlob(blob, `${baseName}.png`);
         showToast(
-          `已导出${label} PNG（每页 ${config.columns} 列 × ${config.rows} 行）。`,
+          `已导出${label} PNG（${layoutLabel}）。`,
           'success',
         );
         return;
@@ -387,7 +391,7 @@ function App() {
         `${baseName}-共${pageCount}页.zip`,
       );
       showToast(
-        `已导出 ${pageCount} 页${label}（ZIP，每页 ${config.columns} 列 × ${config.rows} 行）。`,
+        `已导出 ${pageCount} 页${label}（ZIP，${layoutLabel}）。`,
         'success',
       );
     } catch (caught) {

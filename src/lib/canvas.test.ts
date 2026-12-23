@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   GRID_PAGE_WIDTH,
+  NUMBER_COLUMNS_PER_MEASURE,
   NUMBER_PAGE_WIDTH,
   PAGE_FOOTER_HEIGHT,
   PAGE_HEADER_HEIGHT,
@@ -46,17 +47,44 @@ describe('paginated score layout', () => {
     expect(beforeFirst.pageIndex).toBe(0);
   });
 
-  it('uses the number-sheet preset for the numbered view', () => {
+  it('uses the 5-measure x 14-line jianpu preset for the numbered view', () => {
     const config = DEFAULT_LAYOUTS.numbers;
+    // Five measures per line, four time columns a measure, fourteen lines.
+    expect(config.columns * NUMBER_COLUMNS_PER_MEASURE * config.rows).toBe(280);
     expect(getScorePageCount(groups, 'numbers', config)).toBe(1);
     const layout = buildScorePageLayout(groups, 'numbers', config, 0);
     expect(layout.columns).toHaveLength(150);
     expect(layout.width).toBe(NUMBER_PAGE_WIDTH);
-    expect(layout.style.rowHeight).toBe(84);
+    expect(layout.style.measuresPerRow).toBe(5);
+    expect(layout.style.columnsPerRow).toBe(20);
+    expect(layout.style.chordRows).toBe(3);
+    expect(layout.style.rowHeight).toBe(124);
+    expect(layout.style.numberFontSize).toBe(26);
     expect(layout.height).toBe(
-      PAGE_HEADER_HEIGHT + 16 * 84 + PAGE_FOOTER_HEIGHT,
+      PAGE_HEADER_HEIGHT + 14 * 124 + PAGE_FOOTER_HEIGHT,
     );
-    expect(layout.style.boxWidth).toBeGreaterThan(50);
+
+    // Measure one contains four columns; columns wrap by measure and line.
+    const first = getPageColumnRect(0, layout);
+    const secondMeasure = getPageColumnRect(4, layout);
+    const secondLine = getPageColumnRect(20, layout);
+    expect(secondMeasure.y).toBeCloseTo(first.y);
+    expect(secondMeasure.x).toBeGreaterThan(first.x);
+    expect(secondLine.x).toBeCloseTo(first.x);
+    expect(secondLine.y).toBeGreaterThan(first.y);
+    expect(first.y + first.height).toBeLessThan(layout.height);
+  });
+
+  it('paginates the numbered view by measures and lines', () => {
+    const narrow = { columns: 2, rows: 2 };
+    expect(getScorePageCount(groups, 'numbers', narrow)).toBe(10);
+    const page = buildScorePageLayout(groups, 'numbers', narrow, 0);
+    expect(page.columns).toHaveLength(
+      2 * NUMBER_COLUMNS_PER_MEASURE * 2,
+    );
+    const last = buildScorePageLayout(groups, 'numbers', narrow, 99);
+    expect(last.pageIndex).toBe(9);
+    expect(last.columns).toHaveLength(150 - 9 * 16);
   });
 
   it('reflows a custom 4 x 6 layout into more pages', () => {

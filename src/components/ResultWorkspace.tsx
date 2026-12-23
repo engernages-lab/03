@@ -20,7 +20,7 @@ import {
   TriangleAlert,
 } from 'lucide-react';
 import { ScoreCanvas } from './ScoreCanvas';
-import { getScorePageCount } from '../lib/canvas';
+import { getScorePageCount, NUMBER_COLUMNS_PER_MEASURE } from '../lib/canvas';
 import {
   DEFAULT_LAYOUTS,
   GRID_COLUMN_OPTIONS,
@@ -132,7 +132,16 @@ export function ResultWorkspace({
   }
 
   const config = layouts[mode];
-  const capacity = Math.max(1, config.columns * config.rows);
+  // In the numbered sheet a column selector chooses measures per line (each
+  // measure holds four time columns), while the grid view counts event columns
+  // directly. `capacity` is always the number of time columns on one page, so
+  // cursor-follow pagination works for both modes.
+  const capacity = Math.max(
+    1,
+    mode === 'numbers'
+      ? config.columns * NUMBER_COLUMNS_PER_MEASURE * config.rows
+      : config.columns * config.rows,
+  );
   const pageCount = useMemo(
     () => getScorePageCount(groups, mode, config),
     [config, groups, mode],
@@ -404,11 +413,11 @@ export function ResultWorkspace({
         <div className="layout-group">
           <span className="layout-mode layout-mode-numbers">数字谱</span>
           <PageLayoutControl
-            label="数字谱每页列数"
+            label="数字谱每行小节数"
             value={layouts.numbers.columns}
             options={NUMBER_COLUMN_OPTIONS}
             onChange={(columns) => updateConfig('numbers', { columns })}
-            suffix="列"
+            suffix="小节"
           />
           <span className="layout-times">×</span>
           <PageLayoutControl
@@ -446,7 +455,7 @@ export function ResultWorkspace({
           className="layout-reset"
           onClick={resetLayouts}
           disabled={layoutsAreDefault}
-          title="恢复推荐的 6×12 键位谱与 10×16 数字谱"
+          title="恢复推荐的 6×12 键位谱与 5×14 数字谱"
         >
           <RotateCcw size={13} aria-hidden="true" />
           恢复推荐
@@ -520,7 +529,9 @@ export function ResultWorkspace({
 
       <div className="page-bar">
         <span className="page-summary">
-          每页 {config.columns} 列 × {config.rows} 行 · 共 {pageCount} 页
+          {mode === 'numbers'
+            ? `每行 ${config.columns} 小节 × 每页 ${config.rows} 行 · 共 ${pageCount} 页`
+            : `每页 ${config.columns} 列 × ${config.rows} 行 · 共 ${pageCount} 页`}
           {pageCount > 1 ? (
             <em>导出为多页 ZIP · 末页不足会自动留白</em>
           ) : (
@@ -576,8 +587,10 @@ export function ResultWorkspace({
       <p className="score-caption">
         {mode === 'grid'
           ? '键位谱：每个 5×3 小键盘代表一个时间点，亮起的格子同时按下；长段停顿用「休」列分隔。'
-          : '数字谱：1–7 对应 do–si，撇号表示高八度（如 1′），双撇号为最高音 1″；同一列多个数字表示和弦，0 表示休止。'}
-        当前按每页 {config.columns} 列 × {config.rows} 行排版；调整只影响预览与图片导出，SkyStudio .txt 保留完整时间。
+          : '数字谱：1–7 对应 do–si，数字上方圆点表示高八度（1 点 = 1′，2 点 = 1″）；同列上下排列为同时弹奏，0 表示休止。每 4 个时间列组成一个视觉小节（未做真实节拍检测）。'}
+        {mode === 'numbers'
+          ? `当前每行 ${config.columns} 小节 × 每页 ${config.rows} 行；调整只影响预览与图片导出，SkyStudio .txt 保留完整时间。`
+          : `当前按每页 ${config.columns} 列 × ${config.rows} 行排版；调整只影响预览与图片导出，SkyStudio .txt 保留完整时间。`}
       </p>
     </div>
   );

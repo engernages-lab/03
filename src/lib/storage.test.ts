@@ -67,10 +67,10 @@ describe('score library storage', () => {
 });
 
 describe('page layout storage', () => {
-  it('uses the 6 x 12 key-grid and 10 x 16 numbered-sheet presets by default', () => {
+  it('uses the 6 x 12 key-grid and 5 x 14 numbered-sheet presets by default', () => {
     expect(loadLayouts(memoryStorage())).toEqual({
       grid: { columns: 6, rows: 12 },
-      numbers: { columns: 10, rows: 16 },
+      numbers: { columns: 5, rows: 14 },
     });
     expect(DEFAULT_LAYOUTS.grid).toEqual({ columns: 6, rows: 12 });
   });
@@ -79,7 +79,7 @@ describe('page layout storage', () => {
     const storage = memoryStorage();
     const custom = {
       grid: { columns: 7, rows: 14 },
-      numbers: { columns: 12, rows: 20 },
+      numbers: { columns: 6, rows: 18 },
     };
     expect(saveLayouts(custom, storage)).toBe(true);
     expect(loadLayouts(storage)).toEqual(custom);
@@ -91,16 +91,16 @@ describe('page layout storage', () => {
     storage.setItem(LAYOUT_STORAGE_KEY, '{bad-json');
     expect(loadLayouts(storage)).toEqual({
       grid: { columns: 6, rows: 12 },
-      numbers: { columns: 10, rows: 16 },
+      numbers: { columns: 5, rows: 14 },
     });
 
     storage.setItem(
       LAYOUT_STORAGE_KEY,
-      JSON.stringify({ grid: { columns: 99, rows: 6 }, numbers: { columns: 12, rows: 999 } }),
+      JSON.stringify({ grid: { columns: 99, rows: 6 }, numbers: { columns: 12, rows: 16 } }),
     );
     expect(loadLayouts(storage)).toEqual({
       grid: { columns: 6, rows: 6 },
-      numbers: { columns: 12, rows: 16 },
+      numbers: { columns: 5, rows: 16 },
     });
     expect(normalizeLayouts({ grid: null, numbers: 'nope' })).toEqual(DEFAULT_LAYOUTS);
   });
