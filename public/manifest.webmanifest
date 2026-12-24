@@ -1,0 +1,49 @@
+{
+  "name": "星弦 · 光遇 AI 扒谱工坊",
+  "short_name": "星弦",
+  "description": "在手机或电脑浏览器里用 AI 听音，适配光遇 15 键，生成可试听、可导出的键位谱与数字谱。",
+  "lang": "zh-CN",
+  "dir": "ltr",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
+  "orientation": "any",
+  "background_color": "#fff9fc",
+  "theme_color": "#fff8fb",
+  "categories": ["music", "utilities"],
+  "icons": [
+    {
+      "src": "./icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "开始扒谱",
+      "short_name": "开始扒谱",
+      "url": "./#studio",
+      "icons": [{ "src": "./icons/icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "我的乐谱",
+      "short_name": "我的乐谱",
+      "url": "./#library",
+      "icons": [{ "src": "./icons/icon-192.png", "sizes": "192x192" }]
+    }
+  ]
+}

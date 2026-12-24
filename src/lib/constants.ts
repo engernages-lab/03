@@ -13,8 +13,16 @@ export const KEY_LABELS: string[] = [
   "1''",
 ];
 
-/** MIDI note for each key in C major (C4..C6). */
-export const KEY_MIDI: number[] = Array.from({ length: KEY_COUNT }, (_, key) => 60 + key);
+/**
+ * MIDI note for each key of the C-major 15-key Sky keyboard (C4..C6).
+ * Key indices follow scale degrees (do re mi fa sol la ti), not chromatic
+ * semitones: key 1 is D4, key 2 is E4, key 7 is C5, key 14 is C6.
+ */
+const C_MAJOR_INTERVALS = [0, 2, 4, 5, 7, 9, 11] as const;
+export const KEY_MIDI: number[] = Array.from(
+  { length: KEY_COUNT },
+  (_, key) => 60 + 12 * Math.floor(key / 7) + C_MAJOR_INTERVALS[key % 7],
+);
 
 export const KEY_NAMES: string[] = [
   'C4',
@@ -47,6 +55,7 @@ export const ACCEPTED_AUDIO_LABEL = 'MP3 / WAV / M4A / AAC / OGG / FLAC / MP4';
 export const DEFAULT_SETTINGS = {
   maxPoly: 3,
   autoTranspose: true,
+  preserveKey: true,
 } as const;
 
 /**

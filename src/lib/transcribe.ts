@@ -1,4 +1,5 @@
 import { MAX_RAW_NOTES } from './constants';
+import { mergeSensitiveNotes, postProcessNotes } from './notePostProcess';
 import type { RawNote } from './types';
 
 type BasicPitchModule = typeof import('@spotify/basic-pitch');
@@ -102,39 +103,51 @@ export async function transcribeAudio(
   }
 
   try {
-    const noteEvents = bp.outputToNotesPoly(
-      frames,
-      onsets,
-      0.5, // onset threshold
-      0.3, // frame threshold
-      5, // minimum note length in model frames (~58 ms)
-      true,
-      null,
-      null,
-      true,
-    );
-    const withBends = bp.addPitchBendsToNoteEvents(contours, noteEvents);
-    const timed = bp.noteFramesToTime(withBends);
+    const extract = (
+      onsetThreshold: number,
+      frameThreshold: number,
+      minimumFrames: number,
+      minimumAmplitude: number,
+    ): RawNote[] => {
+      const noteEvents = bp.outputToNotesPoly(
+        frames,
+        onsets,
+        onsetThreshold,
+        frameThreshold,
+        minimumFrames,
+        true,
+        null,
+        null,
+        true,
+      );
+      const withBends = bp.addPitchBendsToNoteEvents(contours, noteEvents);
+      const timed = bp.noteFramesToTime(withBends);
+      return timed
+        .filter(
+          (note) =>
+            Number.isFinite(note.startTimeSeconds) &&
+            Number.isFinite(note.durationSeconds) &&
+            note.startTimeSeconds >= 0 &&
+            note.durationSeconds >= 0.05 &&
+            note.pitchMidi >= 33 &&
+            note.pitchMidi <= 98 &&
+            note.amplitude >= minimumAmplitude,
+        )
+        .map((note) => ({
+          startTimeSeconds: note.startTimeSeconds,
+          durationSeconds: note.durationSeconds,
+          pitchMidi: note.pitchMidi,
+          amplitude: Math.min(1, Math.max(0, note.amplitude)),
+        }));
+    };
 
-    let notes: RawNote[] = timed
-      .filter(
-        (note) =>
-          Number.isFinite(note.startTimeSeconds) &&
-          Number.isFinite(note.durationSeconds) &&
-          note.startTimeSeconds >= 0 &&
-          note.durationSeconds >= 0.05 &&
-          note.pitchMidi >= 33 &&
-          note.pitchMidi <= 98 &&
-          note.amplitude >= 0.18,
-      )
-      .map((note) => ({
-        startTimeSeconds: note.startTimeSeconds,
-        durationSeconds: note.durationSeconds,
-        pitchMidi: note.pitchMidi,
-        amplitude: Math.min(1, Math.max(0, note.amplitude)),
-      }));
-
-    notes = dedupeNotes(notes);
+    // Two decoding passes over the same model tensors: the strict pass keeps
+    // precision, the sensitive pass recovers quiet notes.  A sensitive-only
+    // note is added only when the strict pass has no same-pitch note near that
+    // onset, then conservative cleanup removes weak overtones/tail fragments.
+    const primary = dedupeNotes(extract(0.5, 0.3, 5, 0.18));
+    const sensitive = dedupeNotes(extract(0.42, 0.26, 4, 0.15));
+    let notes: RawNote[] = postProcessNotes(mergeSensitiveNotes(primary, sensitive, 0.17));
     notes.sort(
       (a, b) => a.startTimeSeconds - b.startTimeSeconds || a.pitchMidi - b.pitchMidi,
     );

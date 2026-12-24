@@ -29,6 +29,8 @@ import {
   NUMBER_ROW_OPTIONS,
 } from '../lib/constants';
 import { formatDuration, formatPercent, formatTranspose } from '../lib/format';
+import { AUDIO_PROFILES, PROFILE_IDS, type InstrumentProfileId } from '../lib/audioProfiles';
+import { detectKey, effectivePitchLevel } from '../lib/pitch';
 import { mappingParts, type ScoreGroups } from '../lib/scoreLayout';
 import type { ScorePlayer } from '../hooks/useScorePlayer';
 import type {
@@ -116,6 +118,14 @@ export function ResultWorkspace({
   onExportPng,
 }: ResultWorkspaceProps) {
   const parts = mappingParts(score.info);
+  const sourceKey = useMemo(() => detectKey(score.rawNotes), [score.rawNotes]);
+  const preserveKey = score.settings.preserveKey !== false;
+  const currentPitchLevel = effectivePitchLevel(score.info.transpose, preserveKey);
+  const activeProfileLabel = AUDIO_PROFILES[player.settings.profile].label;
+  const engineLabel =
+    player.engineLabel && player.engineLabel.startsWith(activeProfileLabel)
+      ? player.engineLabel
+      : `${activeProfileLabel} · 待试听`;
   const sourceTotal = Math.max(1, score.info.src || score.rawCount);
   const snappedRate = (score.info.stat.snapped ?? 0) / sourceTotal;
   const droppedRate = (score.info.stat.dropped ?? 0) / sourceTotal;
@@ -209,7 +219,9 @@ export function ResultWorkspace({
       icon: SlidersHorizontal,
       label: '自动适配',
       value: formatTranspose(score.info.transpose),
-      sub: '光遇 15 键 · C 大调白键',
+      sub: sourceKey
+        ? `原调 ${sourceKey.label} · 定调 +${currentPitchLevel} 半音`
+        : '光遇 15 键 · C 大调白键',
       tone: 'mint',
     },
     {
@@ -387,6 +399,81 @@ export function ResultWorkspace({
         </div>
       </div>
 
+      <div className="audio-panel" aria-label="试听音色与效果">
+        <div className="audio-panel-head">
+          <span className="audio-panel-title">试听音色</span>
+          <span className="audio-engine-label">
+            {engineLabel}
+          </span>
+        </div>
+        <div className="audio-controls">
+          <label className="audio-field">
+            <span>音色</span>
+            <select
+              value={player.settings.profile}
+              aria-label="试听音色"
+              onChange={(event) => {
+                const profile = event.target.value as InstrumentProfileId;
+                player.setSettings({ profile, reverb: AUDIO_PROFILES[profile].reverbDefault });
+              }}
+            >
+              {PROFILE_IDS.map((id) => (
+                <option key={id} value={id}>
+                  {AUDIO_PROFILES[id].label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="audio-field">
+            <span>速度</span>
+            <select
+              value={player.settings.speed}
+              aria-label="试听速度"
+              onChange={(event) => player.setSettings({ speed: Number(event.target.value) })}
+            >
+              {[0.5, 0.75, 1, 1.25, 1.5, 2].map((speed) => (
+                <option key={speed} value={speed}>
+                  {speed}×
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="audio-field audio-range">
+            <span>音量 {Math.round(player.settings.volume * 100)}%</span>
+            <input
+              type="range"
+              min={0}
+              max={1}
+              step={0.05}
+              value={player.settings.volume}
+              aria-label="试听音量"
+              onChange={(event) => player.setSettings({ volume: Number(event.target.value) })}
+            />
+          </label>
+          <label className="audio-field audio-range">
+            <span>混响 {Math.round(player.settings.reverb * 100)}%</span>
+            <input
+              type="range"
+              min={0}
+              max={0.4}
+              step={0.02}
+              value={player.settings.reverb}
+              aria-label="试听混响"
+              onChange={(event) => player.setSettings({ reverb: Number(event.target.value) })}
+            />
+          </label>
+          <label className="audio-check">
+            <input
+              type="checkbox"
+              checked={player.settings.sustain}
+              onChange={(event) => player.setSettings({ sustain: event.target.checked })}
+            />
+            延音
+          </label>
+        </div>
+        <p className="audio-hint">音色与效果只作用于试听，不会改动谱面与导出的 .txt / PNG。</p>
+      </div>
+
       <div className="layout-bar">
         <div className="layout-title">
           <LayoutTemplate size={15} aria-hidden="true" />
@@ -506,6 +593,31 @@ export function ResultWorkspace({
           </span>
         </div>
 
+        <div className="setting-group setting-group-transpose">
+          <span className="setting-label">还原原调音高</span>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={preserveKey}
+            aria-label="还原原调音高"
+            className={`switch ${preserveKey ? 'is-on' : ''}`}
+            disabled={disabledControls}
+            onClick={() =>
+              onSettingsChange({
+                ...score.settings,
+                preserveKey: !preserveKey,
+              })
+            }
+          >
+            <span className="switch-knob" />
+          </button>
+          <span className="setting-hint">
+            {preserveKey
+              ? `试听与导出按原调 +${currentPitchLevel} 半音声明`
+              : '固定 C 调声明（pitchLevel 0）'}
+          </span>
+        </div>
+
         {adapting && (
           <span className="adapting-status" role="status">
             <LoaderCircle size={15} className="spin" aria-hidden="true" />
@@ -564,6 +676,10 @@ export function ResultWorkspace({
           </button>
         </div>
       </div>
+
+      <p className="score-mobile-hint" aria-hidden="true">
+        ← 左右滑动查看完整谱面，双指可缩放 →
+      </p>
 
       <div className="score-shell">
         <ScoreCanvas

@@ -28,6 +28,16 @@ Basic Pitch is Copyright 2022 Spotify AB and licensed under the Apache License, 
 - Source: `test_data/C_major.resampled.mp3` from the Basic Pitch TypeScript repository (<https://github.com/spotify/basic-pitch-ts>), distributed under the repository's Apache-2.0 license.
 - Use: a built-in sample for trying the pipeline.
 
+### Sky in-game instrument samples (SkyMusic)
+
+- Source: <https://github.com/thoseSkyModders/SkyMusic>, `public/Sounds/`
+- Source revision: `b5b38acbe3416588d7ea93a11af6455d232efebc`
+- Files: `public/sounds/sky-instruments/<instrument>/key-0.mp3` … `key-14.mp3` and `manifest.json`
+- Instruments: `piano` (Piano), `harp` (Harp), `guitar` (Guitar), `kalimba` (Kalimba), `flute` (Flute), `ocarina` (Ocarina), `xylophone` (Xylophone), `pipa` (Pipa), `ukulele` (ToyUkulele), `winter-piano` (WinterPiano), `trumpet` (Trumpet), `horn` (Horn), `contrabass` (Contrabass)
+- Repository license: MIT (Copyright (c) 2020 thoseSkyModders)
+- Recording provenance: in-game instruments from *Sky: Children of the Light* (© thatgamecompany / NetEase). Included at the project owner's explicit request for faithful in-game timbre; confirm redistribution/deployment rights for your use case.
+- Use: direct playback by Sky key index (0–14). If a sample cannot load, the app falls back to its own project-original oscillator synthesis.
+
 ## npm dependencies
 
 | Package | License | Use |

@@ -1,0 +1,299 @@
+{
+  "sample_set": "sky-instruments",
+  "version": 2,
+  "source": {
+    "repository": "https://github.com/thoseSkyModders/SkyMusic",
+    "path": "public/Sounds",
+    "repository_license": "MIT",
+    "recordings": "Sky: Children of the Light in-game instruments (© thatgamecompany / NetEase)"
+  },
+  "layout": "key-0.mp3 .. key-14.mp3 correspond to SkyStudio keys 0..14 (C-major scale note samples; native instrument timbre)",
+  "instruments": [
+    {
+      "id": "piano",
+      "label": "光遇钢琴",
+      "source_folder": "Piano",
+      "files": [
+        "key-0.mp3",
+        "key-1.mp3",
+        "key-2.mp3",
+        "key-3.mp3",
+        "key-4.mp3",
+        "key-5.mp3",
+        "key-6.mp3",
+        "key-7.mp3",
+        "key-8.mp3",
+        "key-9.mp3",
+        "key-10.mp3",
+        "key-11.mp3",
+        "key-12.mp3",
+        "key-13.mp3",
+        "key-14.mp3"
+      ]
+    },
+    {
+      "id": "harp",
+      "label": "光遇竖琴",
+      "source_folder": "Harp",
+      "files": [
+        "key-0.mp3",
+        "key-1.mp3",
+        "key-2.mp3",
+        "key-3.mp3",
+        "key-4.mp3",
+        "key-5.mp3",
+        "key-6.mp3",
+        "key-7.mp3",
+        "key-8.mp3",
+        "key-9.mp3",
+        "key-10.mp3",
+        "key-11.mp3",
+        "key-12.mp3",
+        "key-13.mp3",
+        "key-14.mp3"
+      ]
+    },
+    {
+      "id": "guitar",
+      "label": "光遇吉他",
+      "source_folder": "Guitar",
+      "files": [
+        "key-0.mp3",
+        "key-1.mp3",
+        "key-2.mp3",
+        "key-3.mp3",
+        "key-4.mp3",
+        "key-5.mp3",
+        "key-6.mp3",
+        "key-7.mp3",
+        "key-8.mp3",
+        "key-9.mp3",
+        "key-10.mp3",
+        "key-11.mp3",
+        "key-12.mp3",
+        "key-13.mp3",
+        "key-14.mp3"
+      ]
+    },
+    {
+      "id": "kalimba",
+      "label": "光遇卡林巴",
+      "source_folder": "Kalimba",
+      "files": [
+        "key-0.mp3",
+        "key-1.mp3",
+        "key-2.mp3",
+        "key-3.mp3",
+        "key-4.mp3",
+        "key-5.mp3",
+        "key-6.mp3",
+        "key-7.mp3",
+        "key-8.mp3",
+        "key-9.mp3",
+        "key-10.mp3",
+        "key-11.mp3",
+        "key-12.mp3",
+        "key-13.mp3",
+        "key-14.mp3"
+      ]
+    },
+    {
+      "id": "flute",
+      "label": "光遇长笛",
+      "source_folder": "Flute",
+      "files": [
+        "key-0.mp3",
+        "key-1.mp3",
+        "key-2.mp3",
+        "key-3.mp3",
+        "key-4.mp3",
+        "key-5.mp3",
+        "key-6.mp3",
+        "key-7.mp3",
+        "key-8.mp3",
+        "key-9.mp3",
+        "key-10.mp3",
+        "key-11.mp3",
+        "key-12.mp3",
+        "key-13.mp3",
+        "key-14.mp3"
+      ]
+    },
+    {
+      "id": "ocarina",
+      "label": "光遇陶笛",
+      "source_folder": "Ocarina",
+      "files": [
+        "key-0.mp3",
+        "key-1.mp3",
+        "key-2.mp3",
+        "key-3.mp3",
+        "key-4.mp3",
+        "key-5.mp3",
+        "key-6.mp3",
+        "key-7.mp3",
+        "key-8.mp3",
+        "key-9.mp3",
+        "key-10.mp3",
+        "key-11.mp3",
+        "key-12.mp3",
+        "key-13.mp3",
+        "key-14.mp3"
+      ]
+    },
+    {
+      "id": "xylophone",
+      "label": "光遇木琴",
+      "source_folder": "Xylophone",
+      "files": [
+        "key-0.mp3",
+        "key-1.mp3",
+        "key-2.mp3",
+        "key-3.mp3",
+        "key-4.mp3",
+        "key-5.mp3",
+        "key-6.mp3",
+        "key-7.mp3",
+        "key-8.mp3",
+        "key-9.mp3",
+        "key-10.mp3",
+        "key-11.mp3",
+        "key-12.mp3",
+        "key-13.mp3",
+        "key-14.mp3"
+      ]
+    },
+    {
+      "id": "pipa",
+      "label": "光遇琵琶",
+      "source_folder": "Pipa",
+      "files": [
+        "key-0.mp3",
+        "key-1.mp3",
+        "key-2.mp3",
+        "key-3.mp3",
+        "key-4.mp3",
+        "key-5.mp3",
+        "key-6.mp3",
+        "key-7.mp3",
+        "key-8.mp3",
+        "key-9.mp3",
+        "key-10.mp3",
+        "key-11.mp3",
+        "key-12.mp3",
+        "key-13.mp3",
+        "key-14.mp3"
+      ]
+    },
+    {
+      "id": "ukulele",
+      "label": "光遇尤克里里",
+      "source_folder": "ToyUkulele",
+      "files": [
+        "key-0.mp3",
+        "key-1.mp3",
+        "key-2.mp3",
+        "key-3.mp3",
+        "key-4.mp3",
+        "key-5.mp3",
+        "key-6.mp3",
+        "key-7.mp3",
+        "key-8.mp3",
+        "key-9.mp3",
+        "key-10.mp3",
+        "key-11.mp3",
+        "key-12.mp3",
+        "key-13.mp3",
+        "key-14.mp3"
+      ]
+    },
+    {
+      "id": "winter-piano",
+      "label": "光遇冬钢琴",
+      "source_folder": "WinterPiano",
+      "files": [
+        "key-0.mp3",
+        "key-1.mp3",
+        "key-2.mp3",
+        "key-3.mp3",
+        "key-4.mp3",
+        "key-5.mp3",
+        "key-6.mp3",
+        "key-7.mp3",
+        "key-8.mp3",
+        "key-9.mp3",
+        "key-10.mp3",
+        "key-11.mp3",
+        "key-12.mp3",
+        "key-13.mp3",
+        "key-14.mp3"
+      ]
+    },
+    {
+      "id": "trumpet",
+      "label": "光遇小号",
+      "source_folder": "Trumpet",
+      "files": [
+        "key-0.mp3",
+        "key-1.mp3",
+        "key-2.mp3",
+        "key-3.mp3",
+        "key-4.mp3",
+        "key-5.mp3",
+        "key-6.mp3",
+        "key-7.mp3",
+        "key-8.mp3",
+        "key-9.mp3",
+        "key-10.mp3",
+        "key-11.mp3",
+        "key-12.mp3",
+        "key-13.mp3",
+        "key-14.mp3"
+      ]
+    },
+    {
+      "id": "horn",
+      "label": "光遇号角",
+      "source_folder": "Horn",
+      "files": [
+        "key-0.mp3",
+        "key-1.mp3",
+        "key-2.mp3",
+        "key-3.mp3",
+        "key-4.mp3",
+        "key-5.mp3",
+        "key-6.mp3",
+        "key-7.mp3",
+        "key-8.mp3",
+        "key-9.mp3",
+        "key-10.mp3",
+        "key-11.mp3",
+        "key-12.mp3",
+        "key-13.mp3",
+        "key-14.mp3"
+      ]
+    },
+    {
+      "id": "contrabass",
+      "label": "光遇低音提琴",
+      "source_folder": "Contrabass",
+      "files": [
+        "key-0.mp3",
+        "key-1.mp3",
+        "key-2.mp3",
+        "key-3.mp3",
+        "key-4.mp3",
+        "key-5.mp3",
+        "key-6.mp3",
+        "key-7.mp3",
+        "key-8.mp3",
+        "key-9.mp3",
+        "key-10.mp3",
+        "key-11.mp3",
+        "key-12.mp3",
+        "key-13.mp3",
+        "key-14.mp3"
+      ]
+    }
+  ]
+}

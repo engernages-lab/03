@@ -1,6 +1,7 @@
 import { Midi } from '@tonejs/midi';
 import type { RawNote, ScoreInfo, ScoreSettings, SkyNote } from './types';
 import { clamp } from './format';
+import { effectivePitchLevel } from './pitch';
 
 type SkyConvertResult = {
   notes: SkyNote[];
@@ -130,7 +131,16 @@ export async function adaptRawNotes(
   if (!result.notes.length) {
     throw new Error('适配后没有留下可弹奏的音符。请尝试把复音上限调高，或换一段更清晰的音频。');
   }
-  return { notes: result.notes, info: result.info };
+  // The 15-key keyboard is always written in C-major shape. `pitchLevel`
+  // declares the sounding key relative to that shape. Setting it to the
+  // inverse of the conversion transposition restores the recognized original
+  // key without changing a single key index. Older settings without the flag
+  // default to preserving the original key.
+  const info: ScoreInfo = {
+    ...result.info,
+    pitchLevel: effectivePitchLevel(result.info.transpose, settings.preserveKey !== false),
+  };
+  return { notes: result.notes, info };
 }
 
 /**

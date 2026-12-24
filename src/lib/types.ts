@@ -48,6 +48,11 @@ export type ScoreInfo = {
 export type ScoreSettings = {
   maxPoly: number;
   autoTranspose: boolean;
+  /**
+   * Restore the recognized original key in the exported file's `pitchLevel`
+   * declaration (and in audition). Missing on older saved scores means true.
+   */
+  preserveKey?: boolean;
 };
 
 export type ViewMode = 'grid' | 'numbers';

@@ -28,6 +28,7 @@ import {
   titleFromFileName,
 } from './lib/format';
 import { buildScoreGroups } from './lib/scoreLayout';
+import { effectivePitchLevel } from './lib/pitch';
 import { adaptRawNotes, buildSkyStudioBytes } from './lib/sky';
 import {
   loadLayouts,
@@ -122,7 +123,10 @@ function App() {
     (message: string) => showToast(message, 'error'),
     [showToast],
   );
-  const player = useScorePlayer(groups, handlePlayerError);
+  const currentPitchLevel = current
+    ? effectivePitchLevel(current.info.transpose, current.settings.preserveKey !== false)
+    : 0;
+  const player = useScorePlayer(groups, handlePlayerError, currentPitchLevel);
 
   const patchScore = useCallback((id: string, patch: Partial<ScoreRecord>) => {
     setLibrary((previous) =>
@@ -329,7 +333,14 @@ function App() {
     if (!current || exporting) return;
     setExporting('txt');
     try {
-      const bytes = await buildSkyStudioBytes(current);
+      const exportInfo = {
+        ...current.info,
+        pitchLevel: effectivePitchLevel(
+          current.info.transpose,
+          current.settings.preserveKey !== false,
+        ),
+      };
+      const bytes = await buildSkyStudioBytes({ ...current, info: exportInfo });
       const blob = new Blob([bytesToArrayBuffer(bytes)], {
         type: 'text/plain;charset=utf-16le',
       });

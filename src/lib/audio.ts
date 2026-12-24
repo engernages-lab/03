@@ -16,6 +16,52 @@ export type DecodedAudio = {
 const MODEL_SAMPLE_RATE = 22050;
 const WAVEFORM_BUCKETS = 160;
 
+/**
+ * Mix decoded channels to mono while avoiding phase-cancellation damage.
+ *
+ * A plain average is ideal for correlated stereo, but an anti-phase pair
+ * (common with some dual-mono / phase-inverted recordings) can cancel almost
+ * completely. In that case keep the louder channel instead, so Basic Pitch
+ * still receives a usable signal. This is a pure function so it is testable
+ * without a browser AudioContext.
+ */
+export function mixChannelsToMono(channels: Float32Array[]): Float32Array {
+  if (!channels.length) return new Float32Array(0);
+  if (channels.length === 1) return channels[0].slice();
+  const length = Math.min(...channels.map((channel) => channel.length));
+  const mixed = new Float32Array(length);
+  let monoEnergy = 0;
+  let leftEnergy = 0;
+  let rightEnergy = 0;
+  let dot = 0;
+  for (let index = 0; index < length; index += 1) {
+    let sum = 0;
+    for (const channel of channels) sum += channel[index];
+    const value = sum / channels.length;
+    mixed[index] = value;
+    monoEnergy += value * value;
+    if (channels.length >= 2) {
+      const left = channels[0][index];
+      const right = channels[1][index];
+      leftEnergy += left * left;
+      rightEnergy += right * right;
+      dot += left * right;
+    }
+  }
+  if (channels.length >= 2 && leftEnergy > 0 && rightEnergy > 0) {
+    const correlation = dot / Math.sqrt(leftEnergy * rightEnergy);
+    const bestChannelEnergy = Math.max(leftEnergy, rightEnergy) / length;
+    const mixedEnergy = monoEnergy / length;
+    // Negative correlation + a large energy loss means the average cancelled
+    // real content; retain the stronger channel instead of losing notes.
+    if (correlation < -0.35 && mixedEnergy < bestChannelEnergy * 0.6) {
+      const loudIndex = leftEnergy >= rightEnergy ? 0 : 1;
+      return channels[loudIndex].slice(0, length);
+    }
+  }
+  return mixed;
+}
+
 function makeWaveform(mono: Float32Array, buckets: number): number[] {
   const result = new Array<number>(buckets).fill(0);
   if (!mono.length) return result;
@@ -98,13 +144,11 @@ export async function decodeAudioFile(
     }
 
     onProgress?.(22);
-    const mono = new Float32Array(buffer.length);
+    const channelData: Float32Array[] = [];
     for (let channel = 0; channel < buffer.numberOfChannels; channel += 1) {
-      const channelData = buffer.getChannelData(channel);
-      for (let index = 0; index < channelData.length; index += 1) {
-        mono[index] += channelData[index] / buffer.numberOfChannels;
-      }
+      channelData.push(buffer.getChannelData(channel));
     }
+    const mono = new Float32Array(mixChannelsToMono(channelData));
 
     let energy = 0;
     let peak = 0;

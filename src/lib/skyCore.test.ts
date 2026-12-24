@@ -4,6 +4,8 @@ import { fileURLToPath } from 'node:url';
 import { Midi } from '@tonejs/midi';
 import { describe, expect, it } from 'vitest';
 import type { ScoreInfo, SkyNote } from './types';
+import { KEY_MIDI } from './constants';
+import { normalizePitchLevel } from './pitch';
 
 type Core = {
   VERSION: string;
@@ -64,6 +66,31 @@ describe('SkyStudio conversion core', () => {
     expect(result.info.stat.exact).toBe(4);
     expect(result.info.unitMs).toBeGreaterThan(0);
     expect(result.info.gridOk).toBe(true);
+  });
+
+  it('auto-transposes into C shape but can declare the original key via pitchLevel', () => {
+    const midi = new Midi();
+    midi.header.setTempo(120);
+    const track = midi.addTrack();
+    for (const [time, pitch] of [[0, 62], [0.5, 66], [1, 69], [1.5, 74]] as const) {
+      track.addNote({ time, duration: 0.4, midi: pitch, velocity: 0.8 });
+    }
+    const result = core.convert(midi.toArray(), {
+      name: 'D major test',
+      grid: 0.0625,
+      maxPoly: 3,
+      transpose: 'auto',
+      root: 60,
+      bpm: 120,
+      pitchLevel: 0,
+    });
+    expect(result.info.transpose).toBe(-2);
+    const level = normalizePitchLevel(result.info.transpose);
+    expect(level).toBe(2);
+    for (const resultNote of result.notes) {
+      expect(resultNote.how).toBe('exact');
+      expect((KEY_MIDI[resultNote.key] + level) % 12).toBe(resultNote.srcPitch % 12);
+    }
   });
 
   it('writes UTF-16LE SkyStudio bytes with the current title and notes', () => {

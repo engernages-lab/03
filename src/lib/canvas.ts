@@ -1,5 +1,3 @@
-import { KEY_LABELS } from './constants';
-import { formatDuration, formatTranspose } from './format';
 import type { ScoreColumn, ScoreGroups } from './scoreLayout';
 import type { ModePageLayout, ScorePaletteName, ScoreRecord, ViewMode } from './types';
 
@@ -352,54 +350,24 @@ function drawGridHeader(
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
 
-  ctx.fillStyle = palette.brand;
-  ctx.font = `700 14px ${FONT_STACK}`;
-  ctx.fillText('✦ 星弦 · 光遇 AI 扒谱', PAGE_PAD_X, 34);
-
-  const badge = `光遇 15 键 · 键位谱 · 第 ${layout.pageIndex + 1} / ${layout.pageCount} 页`;
-  ctx.font = `600 12px ${FONT_STACK}`;
-  const badgeWidth = Math.ceil(ctx.measureText(badge).width) + 24;
-  const badgeX = layout.width - PAGE_PAD_X - badgeWidth;
-  roundedRect(ctx, badgeX, 17, badgeWidth, 27, 13.5);
-  ctx.fillStyle = palette.badgeFill;
-  ctx.fill();
-  ctx.strokeStyle = palette.badgeBorder;
-  ctx.lineWidth = 1;
-  ctx.stroke();
-  ctx.fillStyle = palette.badgeText;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(badge, badgeX + badgeWidth / 2, 31);
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'alphabetic';
-
+  // Clean print-like key-grid page: centered song title, page counter at the
+  // top-left, no brand/meta/footer decoration. The cells themselves carry the
+  // score, so there are no key labels or timestamps to compete with them.
   const title = score.title.trim() || '未命名乐谱';
-  const fitted = fitText(ctx, title, layout.width - PAGE_PAD_X * 2, 32, 18, 700);
+  const fitted = fitText(ctx, title, layout.width - PAGE_PAD_X * 2, 38, 20, 800);
   ctx.fillStyle = INK;
-  ctx.font = `700 ${fitted.size}px ${FONT_STACK}`;
-  ctx.fillText(fitted.text, PAGE_PAD_X, 79);
+  ctx.textAlign = 'center';
+  ctx.font = `800 ${fitted.size}px ${FONT_STACK}`;
+  ctx.fillText(fitted.text, layout.width / 2, 64);
 
-  const author = score.author.trim() || '未署名';
-  const parts = [
-    `曲：${author}`,
-    `时长 ${formatDuration(score.durationMs / 1000)}`,
-    `${score.notes.length} 个音符`,
-    `变调 ${formatTranspose(score.info.transpose)}`,
-    `每页 ${layout.config.columns}×${layout.config.rows}`,
-    `时间精度 ${score.info.unitMs} ms`,
-  ];
-  ctx.font = `500 13px ${FONT_STACK}`;
+  ctx.textAlign = 'left';
   ctx.fillStyle = palette.meta;
-  const meta = fitText(ctx, parts.join(' · '), layout.width - PAGE_PAD_X * 2, 13, 10, 500);
-  ctx.font = `500 ${meta.size}px ${FONT_STACK}`;
-  ctx.fillText(meta.text, PAGE_PAD_X, 108);
-
-  ctx.strokeStyle = palette.divider;
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.moveTo(PAGE_PAD_X, 123);
-  ctx.lineTo(layout.width - PAGE_PAD_X, 123);
-  ctx.stroke();
+  ctx.font = `500 14px ${FONT_STACK}`;
+  ctx.fillText(
+    `第 ${layout.pageIndex + 1} 页 / 共 ${layout.pageCount} 页`,
+    PAGE_PAD_X,
+    104,
+  );
 }
 
 /**
@@ -462,49 +430,29 @@ function drawGridColumn(
   style: PageStyle,
   palette: PaletteColors,
 ): void {
-  if (!litKeys) {
-    roundedRect(ctx, rect.x, rect.y, rect.width, rect.height, 12);
-    ctx.fillStyle = palette.restFill;
-    ctx.fill();
-    ctx.setLineDash([5, 5]);
-    ctx.strokeStyle = palette.restBorder;
-    ctx.lineWidth = 1.3;
-    ctx.stroke();
-    ctx.setLineDash([]);
-    ctx.fillStyle = palette.restText;
-    ctx.font = `600 13px ${FONT_STACK}`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('休', rect.x + rect.width / 2, rect.y + rect.height / 2);
-    return;
-  }
-
-  const { cellSize, cellGap, gridFontSize } = style;
+  const filled = litKeys ?? new Set<number>();
+  const { cellSize, cellGap } = style;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
   for (let key = 0; key < 15; key += 1) {
     const row = Math.floor(key / 5);
     const column = key % 5;
     const x = rect.x + column * (cellSize + cellGap);
     const y = rect.y + row * (cellSize + cellGap);
     roundedRect(ctx, x, y, cellSize, cellSize, Math.max(4, cellSize * 0.22));
-    if (litKeys.has(key)) {
+    if (filled.has(key)) {
       const gradient = ctx.createLinearGradient(x, y, x, y + cellSize);
       gradient.addColorStop(0, palette.litFrom);
       gradient.addColorStop(1, palette.litTo);
       ctx.fillStyle = gradient;
       ctx.fill();
-      ctx.fillStyle = '#ffffff';
     } else {
-      ctx.fillStyle = palette.unlitFill;
+      ctx.fillStyle = '#ffffff';
       ctx.fill();
       ctx.strokeStyle = palette.unlitBorder;
       ctx.lineWidth = 1;
       ctx.stroke();
-      ctx.fillStyle = palette.unlitText;
     }
-    ctx.font = `${litKeys.has(key) ? 700 : 500} ${gridFontSize}px ${FONT_STACK}`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(KEY_LABELS[key], x + cellSize / 2, y + cellSize / 2 + 0.5);
   }
 }
 
@@ -558,19 +506,6 @@ function drawGridContent(
   palette: PaletteColors,
 ): void {
   const { style } = layout;
-
-  // Row start timestamps in the left margin.
-  ctx.textAlign = 'right';
-  ctx.textBaseline = 'middle';
-  ctx.font = `500 11px ${FONT_STACK}`;
-  ctx.fillStyle = palette.rowTime;
-  for (let row = 0; row < style.rowsPerPage; row += 1) {
-    const column = layout.columns[row * style.columnsPerRow];
-    if (!column) continue;
-    const y = PAGE_HEADER_HEIGHT + row * style.rowHeight + style.boxHeight / 2 + 8;
-    ctx.fillText(formatDuration(column.time / 1000), PAGE_PAD_X - 10, y);
-  }
-
   layout.columns.forEach((column, localIndex) => {
     const rect = getPageColumnRect(localIndex, layout);
     drawGridColumn(
@@ -660,30 +595,6 @@ function drawActiveColumn(
   ctx.restore();
 }
 
-function drawGridFooter(
-  ctx: CanvasRenderingContext2D,
-  layout: ScorePageLayout,
-  palette: PaletteColors,
-): void {
-  const lineY = layout.height - PAGE_FOOTER_HEIGHT;
-  ctx.strokeStyle = palette.divider;
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.moveTo(PAGE_PAD_X, lineY);
-  ctx.lineTo(layout.width - PAGE_PAD_X, lineY);
-  ctx.stroke();
-
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillStyle = palette.footerText;
-  ctx.font = `500 12px ${FONT_STACK}`;
-  ctx.fillText(
-    '星弦 AI 扒谱 · 音频仅在本机处理 · 建议试听确认后再分享',
-    layout.width / 2,
-    lineY + PAGE_FOOTER_HEIGHT / 2,
-  );
-}
-
 function drawNumberFooter(
   ctx: CanvasRenderingContext2D,
   layout: ScorePageLayout,
@@ -728,27 +639,14 @@ export function drawScorePage(
     return;
   }
 
-  ctx.fillStyle = palette.paper;
+  // Clean white key-grid page: centered title, page counter, and only the
+  // 5x3 key cells for each time column. No glow/meta/footer/labels.
+  ctx.fillStyle = '#ffffff';
   ctx.fillRect(0, 0, layout.width, layout.height);
-
-  const glow = ctx.createRadialGradient(
-    layout.width * 0.85,
-    0,
-    0,
-    layout.width * 0.85,
-    0,
-    layout.width * 0.7,
-  );
-  glow.addColorStop(0, palette.glowStart);
-  glow.addColorStop(0.55, palette.glowMid);
-  glow.addColorStop(1, 'rgba(255, 255, 255, 0)');
-  ctx.fillStyle = glow;
-  ctx.fillRect(0, 0, layout.width, PAGE_HEADER_HEIGHT + 180);
 
   drawGridHeader(ctx, score, layout, palette);
   drawGridContent(ctx, layout, palette);
   if (activeColumn !== null) drawActiveColumn(ctx, layout, activeColumn, palette);
-  drawGridFooter(ctx, layout, palette);
   ctx.restore();
 }
 

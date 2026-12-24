@@ -17,8 +17,8 @@
 
 1. **上传音频**：MP3 / WAV / M4A / AAC / OGG / OPUS / FLAC / WebM / MP4 音轨等，只要浏览器能解码就能读。也可以直接试用内置示例曲。
 2. **AI 听音辨谱**：Spotify 的 [Basic Pitch](https://github.com/spotify/basic-pitch-ts) 模型通过 TensorFlow.js 在浏览器里推理，输出真实的音高、起音和时值，不使用模板或虚假音符。
-3. **自动适配光遇 15 键**：借助 MIT 开源的 [muscriptor2sky](https://github.com/eeesssr/muscriptor2sky) Rust/WASM 转换核心，自动移调、折叠八度、吸附半音、按复音上限裁剪，并返回每一步的明细。
-4. **试听与微调**：用浏览器内置 Web Audio 合成试听；切换「单音 / 2 音 / 3 音 / 4 音 / 不限」复音上限或关闭「自动移调」后会重新适配，不需要重新识别音频。
+3. **自动适配光遇 15 键**：借助 MIT 开源的 [muscriptor2sky](https://github.com/eeesssr/muscriptor2sky) Rust/WASM 转换核心，自动移调、折叠八度、吸附半音、按复音上限裁剪，并返回每一步的明细。谱面始终用 C 形白键书写；识别到的原调（如 C 小调）通过 `pitchLevel` 声明还原，让试听与兼容播放器回到原曲音高（可在设置中关闭为固定 C 调）。
+4. **试听与微调**：使用《光·遇》游戏内 15 键乐器实录采样（光遇钢琴 / 竖琴 / 吉他 / 卡林巴 / 长笛 / 陶笛 / 木琴 / 琵琶 / 尤克里里 / 冬钢琴 / 小号 / 号角 / 低音提琴，共 13 种；采样来自开源项目 SkyMusic 的公开采样集），按当前谱面键位直接播放，支持音量、混响、延音与 0.5×–2× 试听速度；采样加载失败时自动回退到对应乐器的合成器。音色与效果不改变谱面和导出；试听按当前 `pitchLevel` 还原原调音高；切换「单音 / 2 音 / 3 音 / 4 音 / 不限」复音上限或关闭「自动移调」后会重新适配，不需要重新识别音频。
 5. **双谱面与分页排版**：
    - 键位谱：每个 5×3 小键盘代表一个时间点，亮起的格子就是要按的键。
    - 数字谱：`1–7` 对应 do–si，数字上方的小圆点表示高八度（1 点 = 原谱 1′，2 点 = 原谱 1″）；同一列上下排列表示同时弹奏，`0` 为休止。
@@ -27,6 +27,7 @@
    - 预览按页显示，支持上一页 / 下一页；试听时会跟随播放头自动翻页。
    - **配色统一、可切换**：谱面只保留一个主色——**粉色**或**蓝色**二选一。所有亮格、数字与强调线统一使用主色，空格与边框使用中性灰/浅灰蓝，不再按行使用粉、紫、青三种颜色；该配色同时作用于键位谱与数字谱，并用于预览和 PNG 导出。数字谱使用更深的玫红/钴蓝油墨色，打印对比更接近参考谱。
 6. **导出**：
+   - **键位谱图片**：简洁白底版式——歌名居中、左上角页码，每个时间点只用 5×3 按键格表示（亮格即要按的键，空格即休止），不绘制品牌栏、时间戳、格子文字或页脚。
    - **单页谱图**：按当前视图导出 2× 高清 PNG。
    - **多页谱图**：自动把每页分别导出为 PNG，并打成 ZIP（每个 PNG 仍保持同一页尺寸，方便按页查看/打印）。
    - **SkyStudio `.txt`**：UTF-16LE + BOM，可直接导入 SkyStudio 或兼容光遇弹琴工具；分页只影响图片，不会改写 `.txt` 的完整毫秒时间。
@@ -95,14 +96,21 @@
 
 ```bash
 npm install
-npm run dev       # 本地开发，默认 http://localhost:5173
-npm test          # 8 个测试文件、38 个单元/组件测试
+npm run dev       # 本地开发，监听 0.0.0.0（电脑 http://localhost:5173，手机见下）
+npm test          # 14 个测试文件（单元 + 组件测试）
 npm run lint      # oxlint
 npm run build     # 生成 dist/
-npm run preview   # 预览生产构建
+npm run preview   # 预览生产构建，监听 0.0.0.0（http://localhost:4173）
 ```
 
-首次识别时浏览器会加载 Basic Pitch 模型（约 2 MB 资源）和 WASM 核心。模型、WASM 核心与示例音频随站点静态托管；推理在当前浏览器标签页内完成。
+首次识别时浏览器会加载 Basic Pitch 模型（约 2 MB 资源）、WASM 核心与光遇乐器采样（按当前音色加载 15 段 MP3，约 0.15–0.55 MB）。模型、WASM 核心、采样与示例音频随站点静态托管；推理在当前浏览器标签页内完成。
+
+### 手机访问与安装（PWA）
+
+- **同一 Wi-Fi 直接打开**：`npm run dev` 已监听 `0.0.0.0`；手机浏览器访问 `http://<电脑局域网IP>:5173`（Windows 首次可能弹出防火墙提示，允许 Node.js 的专用网络访问）。手机与电脑需在同一局域网。
+- **手机端适配**：已处理刘海/底部安全区、按钮与下拉框触控尺寸、输入框 16px 防止 iOS 自动缩放、谱面区域左右滑动提示；`score-viewport` 支持横向平移与双指缩放页面。
+- **安装到主屏幕**：站点带 `manifest.webmanifest`、192/512/maskable/Apple 图标与生产环境 Service Worker。开发模式不注册 Service Worker，避免缓存旧采样；`npm run preview` 或部署到 HTTPS（GitHub Pages）后可「添加到主屏幕」，首次加载后离线也能打开壳页并缓存已播放过的乐器采样。
+- **公网手机访问**：需将当前 `dist/` 部署到 GitHub Pages 才能从任意网络打开；本地改动未自动 push。
 
 ## 识别与导出流程
 
@@ -122,7 +130,7 @@ muscriptor2sky 2.1.0（Rust → WebAssembly）
 15 键光遇谱（key 0–14、时间戳、映射明细）
   ├─ 分页引擎：键位谱每页 列×行；数字谱每行视觉小节×每页行数 → 页码、留白、翻页
   ├─ 键位谱 / 数字谱 Canvas 单页渲染（同一份音符数据）
-  ├─ Web Audio 合成试听（跟随播放头自动翻页）
+  ├─ Web Audio 采样/合成试听（13 种光遇乐器实录采样，跟随播放头自动翻页）
   ├─ PNG（单页直接下载；多页逐页生成后 ZIP 打包）
   └─ SkyStudio .txt（UTF-16LE + BOM，不分页）
 ```
@@ -162,6 +170,10 @@ starlight-score/
 ├─ public/
 │  ├─ basic-pitch/            # Basic Pitch 模型（model.json + 权重）
 │  ├─ vendor/sky-core.js      # muscriptor2sky 2.1.0 Rust/WASM 核心
+│  ├─ sounds/sky-instruments/ # 13 种光遇 15 键乐器真实采样（key-0..14.mp3）
+│  ├─ manifest.webmanifest    # PWA 安装清单
+│  ├─ sw.js                   # 生产环境 Service Worker（离线壳 + 采样缓存）
+│  ├─ icons/                  # 192/512/maskable/Apple 图标
 │  ├─ demo-c-major.mp3        # 内置示例曲
 │  └─ LICENSE-*.txt           # 上游许可证
 ├─ docs/screenshots/
@@ -183,7 +195,7 @@ starlight-score/
 
 ```text
 npm run lint   → 0 warnings, 0 errors
-npm test       → 8 个测试文件，38 个用例全部通过
+npm test       → 14 个测试文件，61 个用例全部通过
 npm run build  → 生产构建通过
 ```
 
