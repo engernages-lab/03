@@ -1,0 +1,200 @@
+{
+  "id": "D03",
+  "annotationVersion": "A1",
+  "sampleRate": 22050,
+  "license": "self-generated synthetic audio; no third-party samples",
+  "notes": [
+    {
+      "pitchMidi": 76,
+      "startTimeSeconds": 0,
+      "durationSeconds": 0.54,
+      "velocity": 0.65
+    },
+    {
+      "pitchMidi": 55,
+      "startTimeSeconds": 0,
+      "durationSeconds": 1.08,
+      "velocity": 0.5
+    },
+    {
+      "pitchMidi": 80,
+      "startTimeSeconds": 0.6,
+      "durationSeconds": 0.54,
+      "velocity": 0.65
+    },
+    {
+      "pitchMidi": 55,
+      "startTimeSeconds": 0.6,
+      "durationSeconds": 1.08,
+      "velocity": 0.5
+    },
+    {
+      "pitchMidi": 83,
+      "startTimeSeconds": 1.2,
+      "durationSeconds": 0.54,
+      "velocity": 0.65
+    },
+    {
+      "pitchMidi": 52,
+      "startTimeSeconds": 1.2,
+      "durationSeconds": 1.08,
+      "velocity": 0.5
+    },
+    {
+      "pitchMidi": 85,
+      "startTimeSeconds": 1.8,
+      "durationSeconds": 0.54,
+      "velocity": 0.65
+    },
+    {
+      "pitchMidi": 55,
+      "startTimeSeconds": 1.8,
+      "durationSeconds": 1.08,
+      "velocity": 0.5
+    },
+    {
+      "pitchMidi": 83,
+      "startTimeSeconds": 2.4,
+      "durationSeconds": 0.54,
+      "velocity": 0.65
+    },
+    {
+      "pitchMidi": 59,
+      "startTimeSeconds": 2.4,
+      "durationSeconds": 1.08,
+      "velocity": 0.5
+    },
+    {
+      "pitchMidi": 80,
+      "startTimeSeconds": 3,
+      "durationSeconds": 0.54,
+      "velocity": 0.65
+    },
+    {
+      "pitchMidi": 57,
+      "startTimeSeconds": 3,
+      "durationSeconds": 1.08,
+      "velocity": 0.5
+    },
+    {
+      "pitchMidi": 76,
+      "startTimeSeconds": 3.6,
+      "durationSeconds": 0.54,
+      "velocity": 0.65
+    },
+    {
+      "pitchMidi": 55,
+      "startTimeSeconds": 3.6,
+      "durationSeconds": 1.08,
+      "velocity": 0.5
+    },
+    {
+      "pitchMidi": 78,
+      "startTimeSeconds": 4.2,
+      "durationSeconds": 0.54,
+      "velocity": 0.65
+    },
+    {
+      "pitchMidi": 54,
+      "startTimeSeconds": 4.2,
+      "durationSeconds": 1.08,
+      "velocity": 0.5
+    },
+    {
+      "pitchMidi": 80,
+      "startTimeSeconds": 4.8,
+      "durationSeconds": 0.54,
+      "velocity": 0.65
+    },
+    {
+      "pitchMidi": 55,
+      "startTimeSeconds": 4.8,
+      "durationSeconds": 1.08,
+      "velocity": 0.5
+    },
+    {
+      "pitchMidi": 83,
+      "startTimeSeconds": 5.4,
+      "durationSeconds": 0.54,
+      "velocity": 0.65
+    },
+    {
+      "pitchMidi": 55,
+      "startTimeSeconds": 5.4,
+      "durationSeconds": 1.08,
+      "velocity": 0.5
+    },
+    {
+      "pitchMidi": 87,
+      "startTimeSeconds": 6,
+      "durationSeconds": 0.54,
+      "velocity": 0.65
+    },
+    {
+      "pitchMidi": 52,
+      "startTimeSeconds": 6,
+      "durationSeconds": 1.08,
+      "velocity": 0.5
+    },
+    {
+      "pitchMidi": 90,
+      "startTimeSeconds": 6.6,
+      "durationSeconds": 0.54,
+      "velocity": 0.65
+    },
+    {
+      "pitchMidi": 55,
+      "startTimeSeconds": 6.6,
+      "durationSeconds": 1.08,
+      "velocity": 0.5
+    },
+    {
+      "pitchMidi": 87,
+      "startTimeSeconds": 7.2,
+      "durationSeconds": 0.54,
+      "velocity": 0.65
+    },
+    {
+      "pitchMidi": 59,
+      "startTimeSeconds": 7.2,
+      "durationSeconds": 1.08,
+      "velocity": 0.5
+    },
+    {
+      "pitchMidi": 83,
+      "startTimeSeconds": 7.8,
+      "durationSeconds": 0.54,
+      "velocity": 0.65
+    },
+    {
+      "pitchMidi": 57,
+      "startTimeSeconds": 7.8,
+      "durationSeconds": 1.08,
+      "velocity": 0.5
+    },
+    {
+      "pitchMidi": 80,
+      "startTimeSeconds": 8.4,
+      "durationSeconds": 0.54,
+      "velocity": 0.65
+    },
+    {
+      "pitchMidi": 55,
+      "startTimeSeconds": 8.4,
+      "durationSeconds": 1.08,
+      "velocity": 0.5
+    },
+    {
+      "pitchMidi": 78,
+      "startTimeSeconds": 9,
+      "durationSeconds": 0.54,
+      "velocity": 0.65
+    },
+    {
+      "pitchMidi": 54,
+      "startTimeSeconds": 9,
+      "durationSeconds": 1.08,
+      "velocity": 0.5
+    }
+  ]
+}

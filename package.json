@@ -14,7 +14,10 @@
     "typecheck": "tsc -b --pretty false",
     "test": "vitest run",
     "test:watch": "vitest",
-    "lint": "oxlint"
+    "lint": "oxlint",
+    "synth:dataset": "node scripts/synth-dataset.mjs",
+    "capture:model-output": "node scripts/capture-model-output.mjs",
+    "eval:transcription": "vitest run src/eval/transcribeEval.report.test.ts"
   },
   "dependencies": {
     "@spotify/basic-pitch": "^1.0.1",

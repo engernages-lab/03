@@ -1,0 +1,248 @@
+{
+  "id": "D09",
+  "annotationVersion": "A1",
+  "sampleRate": 22050,
+  "license": "self-generated synthetic audio; no third-party samples",
+  "notes": [
+    {
+      "pitchMidi": 71,
+      "startTimeSeconds": 0,
+      "durationSeconds": 0.075,
+      "velocity": 0.6
+    },
+    {
+      "pitchMidi": 73,
+      "startTimeSeconds": 0.15,
+      "durationSeconds": 0.075,
+      "velocity": 0.6
+    },
+    {
+      "pitchMidi": 75,
+      "startTimeSeconds": 0.3,
+      "durationSeconds": 0.075,
+      "velocity": 0.6
+    },
+    {
+      "pitchMidi": 76,
+      "startTimeSeconds": 0.45,
+      "durationSeconds": 0.075,
+      "velocity": 0.6
+    },
+    {
+      "pitchMidi": 78,
+      "startTimeSeconds": 0.6,
+      "durationSeconds": 0.075,
+      "velocity": 0.6
+    },
+    {
+      "pitchMidi": 80,
+      "startTimeSeconds": 0.75,
+      "durationSeconds": 0.075,
+      "velocity": 0.6
+    },
+    {
+      "pitchMidi": 82,
+      "startTimeSeconds": 0.9,
+      "durationSeconds": 0.075,
+      "velocity": 0.6
+    },
+    {
+      "pitchMidi": 83,
+      "startTimeSeconds": 1.05,
+      "durationSeconds": 0.075,
+      "velocity": 0.6
+    },
+    {
+      "pitchMidi": 85,
+      "startTimeSeconds": 1.2,
+      "durationSeconds": 0.075,
+      "velocity": 0.6
+    },
+    {
+      "pitchMidi": 87,
+      "startTimeSeconds": 1.35,
+      "durationSeconds": 0.075,
+      "velocity": 0.6
+    },
+    {
+      "pitchMidi": 88,
+      "startTimeSeconds": 1.5,
+      "durationSeconds": 0.075,
+      "velocity": 0.6
+    },
+    {
+      "pitchMidi": 90,
+      "startTimeSeconds": 1.65,
+      "durationSeconds": 0.075,
+      "velocity": 0.6
+    },
+    {
+      "pitchMidi": 71,
+      "startTimeSeconds": 1.8,
+      "durationSeconds": 0.075,
+      "velocity": 0.6
+    },
+    {
+      "pitchMidi": 73,
+      "startTimeSeconds": 1.95,
+      "durationSeconds": 0.075,
+      "velocity": 0.6
+    },
+    {
+      "pitchMidi": 75,
+      "startTimeSeconds": 2.1,
+      "durationSeconds": 0.075,
+      "velocity": 0.6
+    },
+    {
+      "pitchMidi": 76,
+      "startTimeSeconds": 2.25,
+      "durationSeconds": 0.075,
+      "velocity": 0.6
+    },
+    {
+      "pitchMidi": 78,
+      "startTimeSeconds": 2.4,
+      "durationSeconds": 0.075,
+      "velocity": 0.6
+    },
+    {
+      "pitchMidi": 80,
+      "startTimeSeconds": 2.55,
+      "durationSeconds": 0.075,
+      "velocity": 0.6
+    },
+    {
+      "pitchMidi": 82,
+      "startTimeSeconds": 2.7,
+      "durationSeconds": 0.075,
+      "velocity": 0.6
+    },
+    {
+      "pitchMidi": 83,
+      "startTimeSeconds": 2.85,
+      "durationSeconds": 0.075,
+      "velocity": 0.6
+    },
+    {
+      "pitchMidi": 85,
+      "startTimeSeconds": 3,
+      "durationSeconds": 0.075,
+      "velocity": 0.6
+    },
+    {
+      "pitchMidi": 87,
+      "startTimeSeconds": 3.15,
+      "durationSeconds": 0.075,
+      "velocity": 0.6
+    },
+    {
+      "pitchMidi": 88,
+      "startTimeSeconds": 3.3,
+      "durationSeconds": 0.075,
+      "velocity": 0.6
+    },
+    {
+      "pitchMidi": 90,
+      "startTimeSeconds": 3.45,
+      "durationSeconds": 0.075,
+      "velocity": 0.6
+    },
+    {
+      "pitchMidi": 71,
+      "startTimeSeconds": 3.6,
+      "durationSeconds": 0.075,
+      "velocity": 0.6
+    },
+    {
+      "pitchMidi": 73,
+      "startTimeSeconds": 3.75,
+      "durationSeconds": 0.075,
+      "velocity": 0.6
+    },
+    {
+      "pitchMidi": 75,
+      "startTimeSeconds": 3.9,
+      "durationSeconds": 0.075,
+      "velocity": 0.6
+    },
+    {
+      "pitchMidi": 76,
+      "startTimeSeconds": 4.05,
+      "durationSeconds": 0.075,
+      "velocity": 0.6
+    },
+    {
+      "pitchMidi": 78,
+      "startTimeSeconds": 4.2,
+      "durationSeconds": 0.075,
+      "velocity": 0.6
+    },
+    {
+      "pitchMidi": 80,
+      "startTimeSeconds": 4.35,
+      "durationSeconds": 0.075,
+      "velocity": 0.6
+    },
+    {
+      "pitchMidi": 82,
+      "startTimeSeconds": 4.5,
+      "durationSeconds": 0.075,
+      "velocity": 0.6
+    },
+    {
+      "pitchMidi": 83,
+      "startTimeSeconds": 4.65,
+      "durationSeconds": 0.075,
+      "velocity": 0.6
+    },
+    {
+      "pitchMidi": 85,
+      "startTimeSeconds": 4.8,
+      "durationSeconds": 0.075,
+      "velocity": 0.6
+    },
+    {
+      "pitchMidi": 87,
+      "startTimeSeconds": 4.95,
+      "durationSeconds": 0.075,
+      "velocity": 0.6
+    },
+    {
+      "pitchMidi": 88,
+      "startTimeSeconds": 5.1,
+      "durationSeconds": 0.075,
+      "velocity": 0.6
+    },
+    {
+      "pitchMidi": 90,
+      "startTimeSeconds": 5.25,
+      "durationSeconds": 0.075,
+      "velocity": 0.6
+    },
+    {
+      "pitchMidi": 71,
+      "startTimeSeconds": 5.4,
+      "durationSeconds": 0.075,
+      "velocity": 0.6
+    },
+    {
+      "pitchMidi": 73,
+      "startTimeSeconds": 5.55,
+      "durationSeconds": 0.075,
+      "velocity": 0.6
+    },
+    {
+      "pitchMidi": 75,
+      "startTimeSeconds": 5.7,
+      "durationSeconds": 0.075,
+      "velocity": 0.6
+    },
+    {
+      "pitchMidi": 76,
+      "startTimeSeconds": 5.85,
+      "durationSeconds": 0.075,
+      "velocity": 0.6
+    }
+  ]
+}

@@ -1,0 +1,80 @@
+{
+  "id": "D11",
+  "annotationVersion": "A1",
+  "sampleRate": 22050,
+  "license": "self-generated synthetic audio; no third-party samples",
+  "notes": [
+    {
+      "pitchMidi": 60,
+      "startTimeSeconds": 0,
+      "durationSeconds": 1.267,
+      "velocity": 0.6
+    },
+    {
+      "pitchMidi": 72,
+      "startTimeSeconds": 0,
+      "durationSeconds": 1.267,
+      "velocity": 0.45
+    },
+    {
+      "pitchMidi": 67,
+      "startTimeSeconds": 0.667,
+      "durationSeconds": 1.267,
+      "velocity": 0.5
+    },
+    {
+      "pitchMidi": 64,
+      "startTimeSeconds": 1.333,
+      "durationSeconds": 1.267,
+      "velocity": 0.6
+    },
+    {
+      "pitchMidi": 76,
+      "startTimeSeconds": 1.333,
+      "durationSeconds": 1.267,
+      "velocity": 0.45
+    },
+    {
+      "pitchMidi": 71,
+      "startTimeSeconds": 2,
+      "durationSeconds": 1.267,
+      "velocity": 0.5
+    },
+    {
+      "pitchMidi": 67,
+      "startTimeSeconds": 2.667,
+      "durationSeconds": 1.267,
+      "velocity": 0.6
+    },
+    {
+      "pitchMidi": 79,
+      "startTimeSeconds": 2.667,
+      "durationSeconds": 1.267,
+      "velocity": 0.45
+    },
+    {
+      "pitchMidi": 74,
+      "startTimeSeconds": 3.333,
+      "durationSeconds": 1.267,
+      "velocity": 0.5
+    },
+    {
+      "pitchMidi": 69,
+      "startTimeSeconds": 4,
+      "durationSeconds": 1.267,
+      "velocity": 0.6
+    },
+    {
+      "pitchMidi": 81,
+      "startTimeSeconds": 4,
+      "durationSeconds": 1.267,
+      "velocity": 0.45
+    },
+    {
+      "pitchMidi": 76,
+      "startTimeSeconds": 4.667,
+      "durationSeconds": 1.267,
+      "velocity": 0.5
+    }
+  ]
+}

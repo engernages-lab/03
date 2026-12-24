@@ -1,0 +1,56 @@
+{
+  "id": "D06",
+  "annotationVersion": "A1",
+  "sampleRate": 22050,
+  "license": "self-generated synthetic audio; no third-party samples",
+  "notes": [
+    {
+      "pitchMidi": 74,
+      "startTimeSeconds": 0,
+      "durationSeconds": 0.54,
+      "velocity": 0.25
+    },
+    {
+      "pitchMidi": 76,
+      "startTimeSeconds": 0.6,
+      "durationSeconds": 0.54,
+      "velocity": 0.35
+    },
+    {
+      "pitchMidi": 78,
+      "startTimeSeconds": 1.2,
+      "durationSeconds": 0.54,
+      "velocity": 0.5
+    },
+    {
+      "pitchMidi": 79,
+      "startTimeSeconds": 1.8,
+      "durationSeconds": 0.54,
+      "velocity": 0.65
+    },
+    {
+      "pitchMidi": 81,
+      "startTimeSeconds": 2.4,
+      "durationSeconds": 0.54,
+      "velocity": 0.8
+    },
+    {
+      "pitchMidi": 83,
+      "startTimeSeconds": 3,
+      "durationSeconds": 0.54,
+      "velocity": 0.65
+    },
+    {
+      "pitchMidi": 85,
+      "startTimeSeconds": 3.6,
+      "durationSeconds": 0.54,
+      "velocity": 0.5
+    },
+    {
+      "pitchMidi": 74,
+      "startTimeSeconds": 4.2,
+      "durationSeconds": 0.54,
+      "velocity": 0.35
+    }
+  ]
+}

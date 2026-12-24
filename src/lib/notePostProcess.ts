@@ -29,6 +29,35 @@ function sortNotes(notes: RawNote[]): RawNote[] {
 }
 
 /**
+ * Keep one note per (pitch, onset) neighbourhood. Basic Pitch can occasionally
+ * return the same semitone twice when a note has a pitch bend or vibrato.
+ * (Moved here from transcribe.ts so the evaluation harness shares the exact
+ * production rule.)
+ */
+export function dedupeNotes(notes: RawNote[]): RawNote[] {
+  const sorted = sortNotes(notes);
+  const kept: RawNote[] = [];
+  for (const note of sorted) {
+    const previous = [...kept]
+      .reverse()
+      .find(
+        (candidate) =>
+          Math.round(candidate.pitchMidi) === Math.round(note.pitchMidi) &&
+          Math.abs(candidate.startTimeSeconds - note.startTimeSeconds) < 0.045,
+      );
+    if (previous) {
+      if (note.amplitude > previous.amplitude) {
+        const index = kept.indexOf(previous);
+        kept[index] = note;
+      }
+    } else {
+      kept.push(note);
+    }
+  }
+  return kept;
+}
+
+/**
  * Add notes that only the more sensitive pass found, unless the primary pass
  * already has the same pitch near that onset.  This improves recall for quiet
  * notes (and repeated notes the strict pass missed) without duplicating the

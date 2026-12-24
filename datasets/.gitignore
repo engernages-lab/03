@@ -1,0 +1,9 @@
+# V2.0.1 评估数据集与脚本
+# wav 与 model-output 可本地再生成（npm run synth:dataset / capture:model-output），不入仓库。
+
+# 合成音频（~4.6MB）与模型快照（~155s 本地推理产物）
+synth/wav/
+model-output/
+
+# 评估报告属于测试产物，可再生成（npm run eval:transcription）
+reports/

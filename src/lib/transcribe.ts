@@ -1,5 +1,5 @@
 import { MAX_RAW_NOTES } from './constants';
-import { mergeSensitiveNotes, postProcessNotes } from './notePostProcess';
+import { dedupeNotes, mergeSensitiveNotes, postProcessNotes } from './notePostProcess';
 import type { RawNote } from './types';
 
 type BasicPitchModule = typeof import('@spotify/basic-pitch');
@@ -20,35 +20,6 @@ function loadBasicPitchModule(): Promise<BasicPitchModule> {
 
 function modelUrl(): string {
   return new URL('basic-pitch/model.json', document.baseURI).href;
-}
-
-/**
- * Keep one note per (pitch, onset) neighbourhood. Basic Pitch can occasionally
- * return the same semitone twice when a note has a pitch bend or vibrato.
- */
-function dedupeNotes(notes: RawNote[]): RawNote[] {
-  const sorted = [...notes].sort(
-    (a, b) => a.startTimeSeconds - b.startTimeSeconds || a.pitchMidi - b.pitchMidi,
-  );
-  const kept: RawNote[] = [];
-  for (const note of sorted) {
-    const previous = [...kept]
-      .reverse()
-      .find(
-        (candidate) =>
-          Math.round(candidate.pitchMidi) === Math.round(note.pitchMidi) &&
-          Math.abs(candidate.startTimeSeconds - note.startTimeSeconds) < 0.045,
-      );
-    if (previous) {
-      if (note.amplitude > previous.amplitude) {
-        const index = kept.indexOf(previous);
-        kept[index] = note;
-      }
-    } else {
-      kept.push(note);
-    }
-  }
-  return kept;
 }
 
 export type TranscribeResult = {

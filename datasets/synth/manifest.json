@@ -1,0 +1,118 @@
+{
+  "version": 1,
+  "description": "星弦 V2.0.1 合成评估段（纯程序生成，无第三方素材，可自由分发）",
+  "license": "self-generated synthetic audio; no third-party samples",
+  "annotationVersion": "A1",
+  "sampleRate": 22050,
+  "source": "synthetic (oscillator synthesis via scripts/synth-dataset.mjs)",
+  "segments": [
+    {
+      "id": "D01",
+      "description": "C 大调单音旋律（中速，跨度一个八度）",
+      "bpm": 100,
+      "noteCount": 16,
+      "durationSeconds": 10.1,
+      "wav": "wav/D01.wav",
+      "gt": "gt/D01.json"
+    },
+    {
+      "id": "D02",
+      "description": "带休止的旋律（四分+八分，间奏停顿）",
+      "bpm": 90,
+      "noteCount": 12,
+      "durationSeconds": 11.17,
+      "wav": "wav/D02.wav",
+      "gt": "gt/D02.json"
+    },
+    {
+      "id": "D03",
+      "description": "二声部复调（旋律 + 低音）",
+      "bpm": 100,
+      "noteCount": 32,
+      "durationSeconds": 10.1,
+      "wav": "wav/D03.wav",
+      "gt": "gt/D03.json"
+    },
+    {
+      "id": "D04",
+      "description": "三声部（旋律 + 中音 + 低音）",
+      "bpm": 90,
+      "noteCount": 24,
+      "durationSeconds": 11.17,
+      "wav": "wav/D04.wav",
+      "gt": "gt/D04.json"
+    },
+    {
+      "id": "D05",
+      "description": "柱式和弦（三和弦 + 七和弦）",
+      "bpm": 80,
+      "noteCount": 16,
+      "durationSeconds": 8,
+      "wav": "wav/D05.wav",
+      "gt": "gt/D05.json"
+    },
+    {
+      "id": "D06",
+      "description": "力度变化（渐强再渐弱）",
+      "bpm": 100,
+      "noteCount": 8,
+      "durationSeconds": 5.3,
+      "wav": "wav/D06.wav",
+      "gt": "gt/D06.json"
+    },
+    {
+      "id": "D07",
+      "description": "快速音阶（十六分音符，考验 onset 精度）",
+      "bpm": 120,
+      "noteCount": 48,
+      "durationSeconds": 6.5,
+      "wav": "wav/D07.wav",
+      "gt": "gt/D07.json"
+    },
+    {
+      "id": "D08",
+      "description": "慢长音连奏（考 duration 精度）",
+      "bpm": 60,
+      "noteCount": 6,
+      "durationSeconds": 12.5,
+      "wav": "wav/D08.wav",
+      "gt": "gt/D08.json"
+    },
+    {
+      "id": "D09",
+      "description": "断奏短音（16 分音符短音）",
+      "bpm": 100,
+      "noteCount": 40,
+      "durationSeconds": 6.5,
+      "wav": "wav/D09.wav",
+      "gt": "gt/D09.json"
+    },
+    {
+      "id": "D10",
+      "description": "带均匀噪声的旋律（SNR≈20dB，考验抗噪）",
+      "bpm": 100,
+      "noteCount": 12,
+      "durationSeconds": 7.7,
+      "wav": "wav/D10.wav",
+      "gt": "gt/D10.json"
+    },
+    {
+      "id": "D11",
+      "description": "八度/五度和声叠置（考验谐波抑制不误删）",
+      "bpm": 90,
+      "noteCount": 12,
+      "durationSeconds": 5.83,
+      "wav": "wav/D11.wav",
+      "gt": "gt/D11.json"
+    },
+    {
+      "id": "D12",
+      "description": "弱音量旋律（接近模型灵敏度下限）",
+      "bpm": 90,
+      "noteCount": 8,
+      "durationSeconds": 5.83,
+      "wav": "wav/D12.wav",
+      "gt": "gt/D12.json"
+    }
+  ]
+}
