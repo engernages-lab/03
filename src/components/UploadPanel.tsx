@@ -4,15 +4,20 @@ import {
   FileAudio,
   Info,
   Lock,
+  Music2,
+  Mic2,
   Play,
   Sparkles,
   TriangleAlert,
   Upload,
+  Wand2,
   X,
 } from 'lucide-react';
 import { MusicAppImport } from './MusicAppImport';
 import { ACCEPTED_AUDIO, ACCEPTED_AUDIO_LABEL, MAX_DURATION_SECONDS, MAX_FILE_MB } from '../lib/constants';
 import { formatFileSize } from '../lib/format';
+
+export type InstrumentMode = 'instrumental' | 'vocal' | 'auto';
 
 type UploadPanelProps = {
   error: string | null;
@@ -20,9 +25,19 @@ type UploadPanelProps = {
   onDemo: () => void;
   demoBusy: boolean;
   onDismissError: () => void;
+  instrumentMode: InstrumentMode;
+  onInstrumentModeChange: (mode: InstrumentMode) => void;
 };
 
-export function UploadPanel({ error, onFile, onDemo, demoBusy, onDismissError }: UploadPanelProps) {
+export function UploadPanel({
+  error,
+  onFile,
+  onDemo,
+  demoBusy,
+  onDismissError,
+  instrumentMode,
+  onInstrumentModeChange,
+}: UploadPanelProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
   const dragDepth = useRef(0);
@@ -41,6 +56,47 @@ export function UploadPanel({ error, onFile, onDemo, demoBusy, onDismissError }:
         <span className="local-badge">
           <Lock size={13} aria-hidden="true" />
           只在本机处理
+        </span>
+      </div>
+
+      <div className="mode-picker" role="group" aria-label="扒谱模式">
+        <button
+          type="button"
+          className={`mode-chip ${instrumentMode === 'auto' ? 'is-active' : ''}`}
+          aria-pressed={instrumentMode === 'auto'}
+          onClick={() => onInstrumentModeChange('auto')}
+          title="自动判断，使用复音识别（Basic Pitch）"
+        >
+          <Wand2 size={15} aria-hidden="true" />
+          自动扒谱
+        </button>
+        <button
+          type="button"
+          className={`mode-chip ${instrumentMode === 'instrumental' ? 'is-active' : ''}`}
+          aria-pressed={instrumentMode === 'instrumental'}
+          onClick={() => onInstrumentModeChange('instrumental')}
+          title="纯乐器（笛子/八音盒/口琴/钢琴等）单旋律提取，更适合光遇 15 键主旋律"
+        >
+          <Music2 size={15} aria-hidden="true" />
+          纯乐器
+        </button>
+        <button
+          type="button"
+          className={`mode-chip ${instrumentMode === 'vocal' ? 'is-active' : ''}`}
+          aria-pressed={instrumentMode === 'vocal'}
+          onClick={() => onInstrumentModeChange('vocal')}
+          title="人声歌曲（后续版本支持，当前回退自动模式）"
+          disabled
+        >
+          <Mic2 size={15} aria-hidden="true" />
+          人声歌曲
+        </button>
+        <span className="mode-picker-hint">
+          {instrumentMode === 'instrumental'
+            ? '纯乐器：用 CREPE 提取单件乐器的主旋律，伴奏更少'
+            : instrumentMode === 'vocal'
+              ? '人声歌曲：即将支持'
+              : '自动：识别整段音频的所有音符，适合复音乐曲'}
         </span>
       </div>
 

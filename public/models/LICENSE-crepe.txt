@@ -1,0 +1,20 @@
+CREPE — convolutional pitch estimation
+=====================================
+
+This project bundles the CREPE "tiny" model weights for local, in-browser
+monophonic melody extraction (the "纯乐器扒谱" feature).
+
+- Model: CREPE (Kim et al., "CREPE: A Convolutional Representation for Pitch
+  Estimation", ICASSP 2018)
+- Original project: https://github.com/marl/crepe
+- ONNX export source: https://huggingface.co/Scicom-intl/crepe-onnx
+  (crepe-tiny.onnx, exported from torchcrepe 0.0.24)
+- License: MIT (torchcrepe / crepe)
+- File: public/models/crepe-tiny.onnx
+- SHA-256: 135D1EED1756C02290BA6F9C084C7B78BF9386F0739AE9F9BD900EA39856E96A
+
+CREPE is distributed under the MIT license. See the upstream crepe repository
+for the full license text:
+https://github.com/marl/crepe
+
+The ONNX re-export (Scicom-intl/crepe-onnx) is also MIT.

@@ -29,6 +29,14 @@ export type MelodyParams = {
   maxJumpCost: number;
   /** 前向回看的最大时间间隙（ms），超过视为休止/新段起点 */
   maxGapMs: number;
+  /**
+   * 跨音区惩罚阈值（半音）：跳进超过此音程时额外惩罚，
+   * 用于抑制跳到伴奏低音/高八度泛音（主旋律音区聚类）。
+   * 0 = 禁用音区聚类（退回纯 salience DP）。
+   */
+  registerJumpSemitones: number;
+  /** 跨音区时的额外成本（叠加在跳进成本之上） */
+  registerJumpExtraCost: number;
 };
 
 export const MELODY_DEFAULTS: MelodyParams = {
@@ -37,6 +45,8 @@ export const MELODY_DEFAULTS: MelodyParams = {
   jumpCostPerSemitone: 0.08,
   maxJumpCost: 1.5,
   maxGapMs: 4000,
+  registerJumpSemitones: 12,
+  registerJumpExtraCost: 1.2,
 };
 
 export type MelodySelection = {
@@ -116,9 +126,13 @@ export function selectMelody(
         // 连续性奖励随间隙线性衰减（gap≈0 时 +1，gap>=contTau 时 +0），
         // 保证连续旋律路径分数随长度累积，不会被「单音重启」压过。
         // 跳进成本有上限（maxJumpCost），旋律允许大跳进，不被过度惩罚。
+        // 音区聚类：跨音区（>registerJumpSemitones）额外惩罚，抑制跳到伴奏/泛音。
         const continuityBonus = Math.max(0, 1 - gapMs / params.contTauMs);
         const pitchJump = Math.abs(note.pitchMidi - prevNote.pitchMidi);
-        const jumpCost = Math.min(params.maxJumpCost, pitchJump * params.jumpCostPerSemitone);
+        let jumpCost = Math.min(params.maxJumpCost, pitchJump * params.jumpCostPerSemitone);
+        if (params.registerJumpSemitones > 0 && pitchJump > params.registerJumpSemitones) {
+          jumpCost += params.registerJumpExtraCost;
+        }
         const candidate = best[j] + sal + continuityBonus - jumpCost;
         if (candidate > score) {
           score = candidate;

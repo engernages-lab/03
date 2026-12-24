@@ -58,6 +58,13 @@ export type ScoreSettings = {
    * 缺省（旧数据）按 'full' 处理，保持既有行为。
    */
   melodyMode?: 'melody' | 'full';
+  /**
+   * 扒谱模式（V2.0.2+）：'instrumental' 纯乐器 / 'vocal' 人声歌曲 / 'auto' 自动。
+   * 'auto' 与缺省（旧数据）等价，保持既有 Basic Pitch 全量识别行为。
+   * 'instrumental' 走 CREPE 单旋律提取（纯乐器模式）。
+   * 'vocal' 为占位，后续接声源分离。
+   */
+  instrumentMode?: 'instrumental' | 'vocal' | 'auto';
 };
 
 export type ViewMode = 'grid' | 'numbers';

@@ -31,6 +31,8 @@ import { buildScoreGroups } from './lib/scoreLayout';
 import { effectivePitchLevel } from './lib/pitch';
 import { adaptRawNotes, buildSkyStudioBytes } from './lib/sky';
 import { selectMelody, MELODY_DEFAULTS } from './lib/melody';
+import { debugTranscription, debugMelodySelection } from './lib/melodyDebug';
+import { extractCrepePitch, resampleTo16k, judgeCrepeQuality } from './lib/crepeEngine';
 import {
   backupCorruptLibrary,
   loadLayouts,
@@ -84,6 +86,7 @@ function App() {
   const [exporting, setExporting] = useState<ExportKind | null>(null);
   const [demoBusy, setDemoBusy] = useState(false);
   const [toast, setToast] = useState<ToastState | null>(null);
+  const [instrumentMode, setInstrumentMode] = useState<'instrumental' | 'vocal' | 'auto'>('auto');
   const toastTimerRef = useRef<number | null>(null);
   const pipelineBusyRef = useRef(false);
   const storageWarnedRef = useRef(false);
@@ -206,6 +209,7 @@ function App() {
     const selection = selectMelody(rawNotes, MELODY_DEFAULTS);
     const selected = selection.selectedIndices.map((i) => rawNotes[i]);
     const selectedTimes = selected.map((n) => Math.round(n.startTimeSeconds * 1000));
+    debugMelodySelection(rawNotes, selection.selectedIndices);
     return { notes: selected, selectedTimes };
   }, []);
 
@@ -244,10 +248,39 @@ function App() {
         });
 
         setStage(1, 9);
-        const { notes: rawNotes } = await transcribeAudio(
-          decoded.samples,
-          (percent) => setStage(1, 9 + percent * 72),
-        );
+        // 纯乐器模式：先走 CREPE 单旋律提取；若 CREPE 输出质量差（复音特征），
+        // 自动回退到 Basic Pitch 复音识别 + 主旋律筛选。
+        let rawNotes: RawNote[];
+        if (instrumentMode === 'instrumental') {
+          const samples16k = resampleTo16k(decoded.samples, 22050);
+          const crepe = await extractCrepePitch(samples16k, 'tiny');
+          const quality = judgeCrepeQuality(crepe.notes);
+          if (quality.monophonic) {
+            rawNotes = crepe.notes.map((n) => ({
+              startTimeSeconds: n.startTimeSeconds,
+              durationSeconds: n.durationSeconds,
+              pitchMidi: n.pitchMidi,
+              amplitude: n.amplitude,
+            }));
+            if (!rawNotes.length) {
+              throw new Error('纯乐器模式未提取到主旋律。请确认音频为单件乐器演奏，或切换回「自动」模式。');
+            }
+            showToast(`纯乐器模式（CREPE）：${quality.reason}`, 'success');
+          } else {
+            // CREPE 在复音上跳变 → 回退 Basic Pitch
+            rawNotes = (await transcribeAudio(
+              decoded.samples,
+              (percent) => setStage(1, 9 + percent * 72),
+            )).notes;
+            showToast('检测到复音（可能含和弦/伴奏），纯乐器模式已自动回退到复音识别。', 'info');
+          }
+        } else {
+          rawNotes = (await transcribeAudio(
+            decoded.samples,
+            (percent) => setStage(1, 9 + percent * 72),
+          )).notes;
+        }
+        debugTranscription(rawNotes);
 
         setStage(2, 82);
         // 主旋律优先：默认完整识别（melodyMode 缺省 'full'），保留 rawNotes 全部；
@@ -290,7 +323,7 @@ function App() {
         pipelineBusyRef.current = false;
       }
     },
-    [scrollToStudio, showToast],
+    [instrumentMode, scrollToStudio, showToast],
   );
 
   const handleFile = useCallback(
@@ -526,6 +559,8 @@ function App() {
               }}
               demoBusy={demoBusy}
               onDismissError={() => setError(null)}
+              instrumentMode={instrumentMode}
+              onInstrumentModeChange={setInstrumentMode}
             />
           )}
 

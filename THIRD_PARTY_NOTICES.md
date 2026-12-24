@@ -22,6 +22,21 @@ Basic Pitch is Copyright 2022 Spotify AB and licensed under the Apache License, 
 - Use: MIDI ↔ 15-key SkyStudio sheet conversion, auto-transposition, octave folding, semitone snapping, polyphony limiting, and UTF-16LE SkyStudio serialization.
 - Modifications: none to the core bundle. The app calls its public `convert` and `writeSky` JavaScript API.
 
+### CREPE (pitch estimation model) — MIT
+
+- Source: <https://github.com/marl/crepe>
+- ONNX export source: <https://huggingface.co/Scicom-intl/crepe-onnx>
+- Model file: `public/models/crepe-tiny.onnx` (SHA-256 `135D1EED1756C02290BA6F9C084C7B78BF9386F0739AE9F9BD900EA39856E96A`)
+- License text: `public/models/LICENSE-crepe.txt`
+- Use: in-browser monophonic melody extraction (the "纯乐器扒谱" mode). The tiny variant (~2 MB) runs on CPU via ONNX Runtime Web.
+- Modification: none to the model weights.
+
+### ONNX Runtime Web — MIT
+
+- Source: <https://github.com/microsoft/onnxruntime>
+- Package: `onnxruntime-web@1.31.1` (devDependency, dynamically imported)
+- Use: WASM (CPU) backend for running the CREPE ONNX model locally in the browser.
+
 ### Demo audio
 
 - File: `public/demo-c-major.mp3`
@@ -47,6 +62,8 @@ Basic Pitch is Copyright 2022 Spotify AB and licensed under the Apache License, 
 | `@tonejs/midi` | MIT | Build standard MIDI from recognized notes |
 | `fflate` | MIT | Package multi-page PNG exports into a ZIP |
 | `lucide-react` | ISC | Icons |
+| `onnxruntime-web` | MIT | WASM inference runtime for CREPE (纯乐器扒谱) |
+| `audio-decode` | MIT | Node-side audio decoding for offline diagnostics (dev) |
 
 License texts for `fflate` and `lucide-react` are also copied to `licenses/fflate-MIT.txt` and `licenses/lucide-react-ISC.txt`.
 

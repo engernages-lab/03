@@ -820,6 +820,50 @@ svg {
   white-space: nowrap;
 }
 
+.mode-picker {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.mode-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(240, 77, 151, 0.22);
+  background: #fff;
+  color: #5b5b66;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s, border-color 0.15s;
+}
+
+.mode-chip:hover:not(:disabled) {
+  border-color: rgba(240, 77, 151, 0.5);
+}
+
+.mode-chip.is-active {
+  background: linear-gradient(135deg, #f04d97, #f2835f);
+  color: #fff;
+  border-color: transparent;
+}
+
+.mode-chip:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.mode-picker-hint {
+  font-size: 12px;
+  color: #8a8a94;
+  flex-basis: 100%;
+}
+
 .dropzone {
   display: flex;
   flex-direction: column;
