@@ -31,13 +31,21 @@ import { buildScoreGroups } from './lib/scoreLayout';
 import { effectivePitchLevel } from './lib/pitch';
 import { adaptRawNotes, buildSkyStudioBytes } from './lib/sky';
 import {
+  backupCorruptLibrary,
   loadLayouts,
   loadLibrary,
   loadPalette,
+  loadLibraryState,
   saveLayouts,
-  saveLibrary,
   savePalette,
+  type LibraryLoadState,
 } from './lib/storage';
+import {
+  bootstrapLibraryStorage,
+  loadLibraryFromIdb,
+  persistLibraryToStorage,
+  type LibraryStorageMode,
+} from './lib/musicStorage';
 import { transcribeAudio } from './lib/transcribe';
 import type {
   PageLayouts,
@@ -77,6 +85,9 @@ function App() {
   const toastTimerRef = useRef<number | null>(null);
   const pipelineBusyRef = useRef(false);
   const storageWarnedRef = useRef(false);
+  const legacyStateRef = useRef<LibraryLoadState | null>(null);
+  if (legacyStateRef.current === null) legacyStateRef.current = loadLibraryState();
+  const storageModeRef = useRef<'booting' | LibraryStorageMode>('booting');
 
   const current = useMemo(
     () => library.find((score) => score.id === currentId) ?? null,
@@ -99,12 +110,64 @@ function App() {
     }, 3600);
   }, []);
 
+  // 引导：优先使用 IndexedDB 主存储；不可用时回退旧 localStorage 兼容存储。
+  // 迁移在引导期完成；损坏旧数据只隔离/备份，绝不静默覆盖。
   useEffect(() => {
-    const saved = saveLibrary(library);
-    if (!saved && library.length > 0 && !storageWarnedRef.current) {
-      storageWarnedRef.current = true;
-      showToast('浏览器本地存储不可用，刷新后乐谱将不会保留。', 'error');
+    let cancelled = false;
+    (async () => {
+      const boot = await bootstrapLibraryStorage();
+      if (cancelled) return;
+      storageModeRef.current = boot.mode;
+      if (boot.mode === 'idb') {
+        try {
+          const loaded = await loadLibraryFromIdb();
+          if (!cancelled && loaded.length > 0) setLibrary(loaded);
+          if (boot.migratedCount > 0) {
+            showToast(`已从旧版数据迁移 ${boot.migratedCount} 份乐谱到本地数据库。`, 'success');
+          }
+        } catch {
+          // IDB 读取失败：保留内存中的旧数据，后续保存仍会尝试写入 IDB。
+        }
+      }
+      if (legacyStateRef.current?.status === 'corrupt') {
+        storageWarnedRef.current = true;
+        showToast('检测到旧版本地曲库数据损坏，已隔离保护，未覆盖原数据。', 'error');
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [showToast]);
+
+  // 持久化：IndexedDB 主存储 + localStorage 兼容镜像（TD-01：损坏旧数据
+  // 绝不被空数组覆盖；若旧数据损坏且用户未新建曲目，则完全不写旧 key）。
+  useEffect(() => {
+    if (storageModeRef.current === 'booting') return;
+    const initial = legacyStateRef.current;
+    const legacySafe = initial === null || initial.status !== 'corrupt' || library.length > 0;
+    if (!legacySafe) return;
+    if (initial?.status === 'corrupt' && library.length > 0) {
+      backupCorruptLibrary(initial);
     }
+    let stale = false;
+    void persistLibraryToStorage(library, { allowLegacyMirror: true }).then((result) => {
+      if (stale) return;
+      if (!result.idbOk && library.length > 0 && !storageWarnedRef.current) {
+        storageWarnedRef.current = true;
+        showToast(`本地数据库保存失败：${result.idbError ?? '未知错误'}`, 'error');
+      } else if (
+        storageModeRef.current === 'legacy' &&
+        !result.legacyOk &&
+        library.length > 0 &&
+        !storageWarnedRef.current
+      ) {
+        storageWarnedRef.current = true;
+        showToast('浏览器本地存储不可用，刷新后乐谱将不会保留。', 'error');
+      }
+    });
+    return () => {
+      stale = true;
+    };
   }, [library, showToast]);
 
   useEffect(() => {

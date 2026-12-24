@@ -32,16 +32,41 @@ function isScoreRecord(value: unknown): value is ScoreRecord {
   );
 }
 
-export function loadLibrary(storage: Pick<Storage, 'getItem'> = window.localStorage): ScoreRecord[] {
+export type LibraryLoadStatus = 'ok' | 'empty' | 'corrupt';
+
+export type LibraryLoadState = {
+  status: LibraryLoadStatus;
+  records: ScoreRecord[];
+  /** 原始 JSON 文本（状态为 corrupt 或 empty 时可用于备份/审计） */
+  raw?: string;
+};
+
+/**
+ * 区分「没有数据」与「数据损坏」两种空结果（TD-01）。
+ * 调用方必须避免用空数组覆盖损坏的原始数据。
+ */
+export function loadLibraryState(
+  storage: Pick<Storage, 'getItem'> = window.localStorage,
+): LibraryLoadState {
+  let raw: string | null = null;
   try {
-    const raw = storage.getItem(LIBRARY_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter(isScoreRecord).slice(0, LIBRARY_LIMIT);
+    raw = storage.getItem(LIBRARY_STORAGE_KEY);
   } catch {
-    return [];
+    return { status: 'corrupt', records: [], raw: undefined };
   }
+  if (raw === null) return { status: 'empty', records: [] };
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return { status: 'corrupt', records: [], raw };
+    const records = parsed.filter(isScoreRecord).slice(0, LIBRARY_LIMIT);
+    return { status: records.length > 0 ? 'ok' : 'empty', records, raw };
+  } catch {
+    return { status: 'corrupt', records: [], raw };
+  }
+}
+
+export function loadLibrary(storage: Pick<Storage, 'getItem'> = window.localStorage): ScoreRecord[] {
+  return loadLibraryState(storage).records;
 }
 
 export function saveLibrary(
@@ -54,6 +79,22 @@ export function saveLibrary(
   } catch {
     // QuotaExceededError or a privacy mode that disables storage. The current
     // score still works in memory; only persistence is unavailable.
+    return false;
+  }
+}
+
+/** 损坏旧数据的旁路备份 key（覆盖前先保留原样，避免不可逆丢失）。 */
+export const CORRUPT_BACKUP_KEY = 'starlight-score.library.v1.corrupt-backup';
+
+export function backupCorruptLibrary(
+  state: LibraryLoadState | null,
+  storage: Pick<Storage, 'setItem'> = window.localStorage,
+): boolean {
+  if (!state?.raw) return false;
+  try {
+    storage.setItem(CORRUPT_BACKUP_KEY, state.raw);
+    return true;
+  } catch {
     return false;
   }
 }
