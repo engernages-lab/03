@@ -1,0 +1,106 @@
+{
+  "id": "M02",
+  "annotationVersion": "A1",
+  "sampleRate": 22050,
+  "license": "self-generated synthetic audio; no third-party samples",
+  "notes": [
+    {
+      "pitchMidi": 72,
+      "startTimeSeconds": 0,
+      "durationSeconds": 0.6,
+      "velocity": 0.7,
+      "isMelody": true
+    },
+    {
+      "pitchMidi": 41,
+      "startTimeSeconds": 0,
+      "durationSeconds": 2.333,
+      "velocity": 0.4,
+      "isMelody": false
+    },
+    {
+      "pitchMidi": 74,
+      "startTimeSeconds": 0.667,
+      "durationSeconds": 0.6,
+      "velocity": 0.7,
+      "isMelody": true
+    },
+    {
+      "pitchMidi": 76,
+      "startTimeSeconds": 1.333,
+      "durationSeconds": 0.6,
+      "velocity": 0.7,
+      "isMelody": true
+    },
+    {
+      "pitchMidi": 79,
+      "startTimeSeconds": 2,
+      "durationSeconds": 0.6,
+      "velocity": 0.7,
+      "isMelody": true
+    },
+    {
+      "pitchMidi": 81,
+      "startTimeSeconds": 2.667,
+      "durationSeconds": 0.6,
+      "velocity": 0.7,
+      "isMelody": true
+    },
+    {
+      "pitchMidi": 43,
+      "startTimeSeconds": 2.667,
+      "durationSeconds": 2.333,
+      "velocity": 0.4,
+      "isMelody": false
+    },
+    {
+      "pitchMidi": 84,
+      "startTimeSeconds": 3.333,
+      "durationSeconds": 0.6,
+      "velocity": 0.7,
+      "isMelody": true
+    },
+    {
+      "pitchMidi": 83,
+      "startTimeSeconds": 4,
+      "durationSeconds": 0.6,
+      "velocity": 0.7,
+      "isMelody": true
+    },
+    {
+      "pitchMidi": 79,
+      "startTimeSeconds": 4.667,
+      "durationSeconds": 0.6,
+      "velocity": 0.7,
+      "isMelody": true
+    },
+    {
+      "pitchMidi": 76,
+      "startTimeSeconds": 5.333,
+      "durationSeconds": 0.6,
+      "velocity": 0.7,
+      "isMelody": true
+    },
+    {
+      "pitchMidi": 45,
+      "startTimeSeconds": 5.333,
+      "durationSeconds": 2.333,
+      "velocity": 0.4,
+      "isMelody": false
+    },
+    {
+      "pitchMidi": 74,
+      "startTimeSeconds": 6,
+      "durationSeconds": 0.6,
+      "velocity": 0.7,
+      "isMelody": true
+    },
+    {
+      "pitchMidi": 72,
+      "startTimeSeconds": 6.667,
+      "durationSeconds": 0.6,
+      "velocity": 0.7,
+      "isMelody": true
+    }
+  ]
+}

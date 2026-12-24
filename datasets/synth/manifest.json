@@ -113,6 +113,42 @@
       "durationSeconds": 5.83,
       "wav": "wav/D12.wav",
       "gt": "gt/D12.json"
+    },
+    {
+      "id": "M01",
+      "description": "主旋律 + 柱式和弦伴奏（旋律高、伴奏中音区）",
+      "bpm": 100,
+      "noteCount": 30,
+      "durationSeconds": 7.7,
+      "wav": "wav/M01.wav",
+      "gt": "gt/M01.json"
+    },
+    {
+      "id": "M02",
+      "description": "主旋律 + 持续低音（旋律中高、低音长音）",
+      "bpm": 90,
+      "noteCount": 14,
+      "durationSeconds": 7.83,
+      "wav": "wav/M02.wav",
+      "gt": "gt/M02.json"
+    },
+    {
+      "id": "M03",
+      "description": "低音区主旋律（旋律在低音，伴奏在高音）——验证不按音高判定",
+      "bpm": 100,
+      "noteCount": 18,
+      "durationSeconds": 7.7,
+      "wav": "wav/M03.wav",
+      "gt": "gt/M03.json"
+    },
+    {
+      "id": "M04",
+      "description": "主旋律 + 密集和弦 + 弱低音（多声部、含休止旋律）",
+      "bpm": 100,
+      "noteCount": 57,
+      "durationSeconds": 7.7,
+      "wav": "wav/M04.wav",
+      "gt": "gt/M04.json"
     }
   ]
 }

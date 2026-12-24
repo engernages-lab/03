@@ -307,6 +307,94 @@ const segments = [
       return { notes, lengthSeconds: melody.length * beat + 0.5 };
     },
   },
+  // ---- M 系列：旋律 + 伴奏并存，GT 带 isMelody 标注，用于主旋律提取评估 ----
+  {
+    id: 'M01',
+    description: '主旋律 + 柱式和弦伴奏（旋律高、伴奏中音区）',
+    bpm: 100,
+    melodyIds: [],
+    build: () => {
+      const beat = 60 / 100;
+      const melodyDegs = [0, 2, 4, 5, 4, 2, 1, 0, 2, 4, 6, 5];
+      const chords = [[0, 2, 4], [2, 4, 6], [1, 3, 5], [-2, 0, 2]];
+      const notes = [];
+      const melodyIds = [];
+      melodyDegs.forEach((deg, i) => {
+        const t = i * beat;
+        const midi = scale(76, deg);
+        melodyIds.push(midi);
+        notes.push({ pitchMidi: midi, start: t, duration: beat * 0.85, velocity: 0.7, isMelody: true });
+        // 每两拍一个柱式和弦（中音区，弱于旋律）
+        if (i % 2 === 0) {
+          chords[(i / 2) % chords.length].forEach((cd, k) => {
+            notes.push({ pitchMidi: scale(67, cd) + k * 12, start: t, duration: beat * 1.6, velocity: 0.35, isMelody: false });
+          });
+        }
+      });
+      return { notes, lengthSeconds: melodyDegs.length * beat + 0.5 };
+    },
+  },
+  {
+    id: 'M02',
+    description: '主旋律 + 持续低音（旋律中高、低音长音）',
+    bpm: 90,
+    build: () => {
+      const beat = 60 / 90;
+      const melodyDegs = [0, 1, 2, 4, 5, 7, 6, 4, 2, 1, 0];
+      const notes = [];
+      melodyDegs.forEach((deg, i) => {
+        const t = i * beat;
+        notes.push({ pitchMidi: scale(72, deg), start: t, duration: beat * 0.9, velocity: 0.7, isMelody: true });
+        // 每 4 拍一个低音长音
+        if (i % 4 === 0) {
+          notes.push({ pitchMidi: 41 + ((i / 4) % 4) * 2, start: t, duration: beat * 3.5, velocity: 0.4, isMelody: false });
+        }
+      });
+      return { notes, lengthSeconds: melodyDegs.length * beat + 0.5 };
+    },
+  },
+  {
+    id: 'M03',
+    description: '低音区主旋律（旋律在低音，伴奏在高音）——验证不按音高判定',
+    bpm: 100,
+    build: () => {
+      const beat = 60 / 100;
+      const melodyDegs = [0, 2, 4, 5, 4, 2, 0, -1, 2, 4, 5, 4];
+      const notes = [];
+      melodyDegs.forEach((deg, i) => {
+        const t = i * beat;
+        notes.push({ pitchMidi: scale(55, deg), start: t, duration: beat * 0.9, velocity: 0.65, isMelody: true });
+        // 高音区装饰伴奏（弱、短）
+        if (i % 2 === 0) {
+          notes.push({ pitchMidi: scale(84, (deg + 4) % 7), start: t, duration: beat * 0.3, velocity: 0.3, isMelody: false });
+        }
+      });
+      return { notes, lengthSeconds: melodyDegs.length * beat + 0.5 };
+    },
+  },
+  {
+    id: 'M04',
+    description: '主旋律 + 密集和弦 + 弱低音（多声部、含休止旋律）',
+    bpm: 100,
+    build: () => {
+      const beat = 60 / 100;
+      const melodyDegs = [0, 2, null, 4, 5, null, 7, 6, 4, null, 2, 1];
+      const chords = [[0, 2, 4], [1, 3, 5], [-2, 0, 2], [2, 4, 6]];
+      const notes = [];
+      melodyDegs.forEach((deg, i) => {
+        const t = i * beat;
+        if (deg !== null) {
+          notes.push({ pitchMidi: scale(74, deg), start: t, duration: beat * 0.9, velocity: 0.7, isMelody: true });
+        }
+        // 密集伴奏（每拍和弦 + 弱低音）
+        chords[i % chords.length].forEach((cd) => {
+          notes.push({ pitchMidi: scale(64, cd), start: t, duration: beat * 0.9, velocity: 0.3, isMelody: false });
+        });
+        notes.push({ pitchMidi: 43, start: t, duration: beat * 0.9, velocity: 0.25, isMelody: false });
+      });
+      return { notes, lengthSeconds: melodyDegs.length * beat + 0.5 };
+    },
+  },
 ];
 
 function normalize(idx) {
@@ -349,6 +437,7 @@ for (const seg of segments) {
       startTimeSeconds: Math.round(n.start * 1000) / 1000,
       durationSeconds: Math.round(n.duration * 1000) / 1000,
       velocity: Math.round(n.velocity * 100) / 100,
+      ...(n.isMelody !== undefined ? { isMelody: n.isMelody } : {}),
     })),
   };
   writeFileSync(gtPath, JSON.stringify(gt, null, 2) + '\n');

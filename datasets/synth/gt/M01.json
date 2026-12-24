@@ -1,0 +1,218 @@
+{
+  "id": "M01",
+  "annotationVersion": "A1",
+  "sampleRate": 22050,
+  "license": "self-generated synthetic audio; no third-party samples",
+  "notes": [
+    {
+      "pitchMidi": 76,
+      "startTimeSeconds": 0,
+      "durationSeconds": 0.51,
+      "velocity": 0.7,
+      "isMelody": true
+    },
+    {
+      "pitchMidi": 67,
+      "startTimeSeconds": 0,
+      "durationSeconds": 0.96,
+      "velocity": 0.35,
+      "isMelody": false
+    },
+    {
+      "pitchMidi": 83,
+      "startTimeSeconds": 0,
+      "durationSeconds": 0.96,
+      "velocity": 0.35,
+      "isMelody": false
+    },
+    {
+      "pitchMidi": 98,
+      "startTimeSeconds": 0,
+      "durationSeconds": 0.96,
+      "velocity": 0.35,
+      "isMelody": false
+    },
+    {
+      "pitchMidi": 80,
+      "startTimeSeconds": 0.6,
+      "durationSeconds": 0.51,
+      "velocity": 0.7,
+      "isMelody": true
+    },
+    {
+      "pitchMidi": 83,
+      "startTimeSeconds": 1.2,
+      "durationSeconds": 0.51,
+      "velocity": 0.7,
+      "isMelody": true
+    },
+    {
+      "pitchMidi": 71,
+      "startTimeSeconds": 1.2,
+      "durationSeconds": 0.96,
+      "velocity": 0.35,
+      "isMelody": false
+    },
+    {
+      "pitchMidi": 86,
+      "startTimeSeconds": 1.2,
+      "durationSeconds": 0.96,
+      "velocity": 0.35,
+      "isMelody": false
+    },
+    {
+      "pitchMidi": 102,
+      "startTimeSeconds": 1.2,
+      "durationSeconds": 0.96,
+      "velocity": 0.35,
+      "isMelody": false
+    },
+    {
+      "pitchMidi": 85,
+      "startTimeSeconds": 1.8,
+      "durationSeconds": 0.51,
+      "velocity": 0.7,
+      "isMelody": true
+    },
+    {
+      "pitchMidi": 83,
+      "startTimeSeconds": 2.4,
+      "durationSeconds": 0.51,
+      "velocity": 0.7,
+      "isMelody": true
+    },
+    {
+      "pitchMidi": 69,
+      "startTimeSeconds": 2.4,
+      "durationSeconds": 0.96,
+      "velocity": 0.35,
+      "isMelody": false
+    },
+    {
+      "pitchMidi": 84,
+      "startTimeSeconds": 2.4,
+      "durationSeconds": 0.96,
+      "velocity": 0.35,
+      "isMelody": false
+    },
+    {
+      "pitchMidi": 100,
+      "startTimeSeconds": 2.4,
+      "durationSeconds": 0.96,
+      "velocity": 0.35,
+      "isMelody": false
+    },
+    {
+      "pitchMidi": 80,
+      "startTimeSeconds": 3,
+      "durationSeconds": 0.51,
+      "velocity": 0.7,
+      "isMelody": true
+    },
+    {
+      "pitchMidi": 78,
+      "startTimeSeconds": 3.6,
+      "durationSeconds": 0.51,
+      "velocity": 0.7,
+      "isMelody": true
+    },
+    {
+      "pitchMidi": 64,
+      "startTimeSeconds": 3.6,
+      "durationSeconds": 0.96,
+      "velocity": 0.35,
+      "isMelody": false
+    },
+    {
+      "pitchMidi": 79,
+      "startTimeSeconds": 3.6,
+      "durationSeconds": 0.96,
+      "velocity": 0.35,
+      "isMelody": false
+    },
+    {
+      "pitchMidi": 95,
+      "startTimeSeconds": 3.6,
+      "durationSeconds": 0.96,
+      "velocity": 0.35,
+      "isMelody": false
+    },
+    {
+      "pitchMidi": 76,
+      "startTimeSeconds": 4.2,
+      "durationSeconds": 0.51,
+      "velocity": 0.7,
+      "isMelody": true
+    },
+    {
+      "pitchMidi": 80,
+      "startTimeSeconds": 4.8,
+      "durationSeconds": 0.51,
+      "velocity": 0.7,
+      "isMelody": true
+    },
+    {
+      "pitchMidi": 67,
+      "startTimeSeconds": 4.8,
+      "durationSeconds": 0.96,
+      "velocity": 0.35,
+      "isMelody": false
+    },
+    {
+      "pitchMidi": 83,
+      "startTimeSeconds": 4.8,
+      "durationSeconds": 0.96,
+      "velocity": 0.35,
+      "isMelody": false
+    },
+    {
+      "pitchMidi": 98,
+      "startTimeSeconds": 4.8,
+      "durationSeconds": 0.96,
+      "velocity": 0.35,
+      "isMelody": false
+    },
+    {
+      "pitchMidi": 83,
+      "startTimeSeconds": 5.4,
+      "durationSeconds": 0.51,
+      "velocity": 0.7,
+      "isMelody": true
+    },
+    {
+      "pitchMidi": 87,
+      "startTimeSeconds": 6,
+      "durationSeconds": 0.51,
+      "velocity": 0.7,
+      "isMelody": true
+    },
+    {
+      "pitchMidi": 71,
+      "startTimeSeconds": 6,
+      "durationSeconds": 0.96,
+      "velocity": 0.35,
+      "isMelody": false
+    },
+    {
+      "pitchMidi": 86,
+      "startTimeSeconds": 6,
+      "durationSeconds": 0.96,
+      "velocity": 0.35,
+      "isMelody": false
+    },
+    {
+      "pitchMidi": 102,
+      "startTimeSeconds": 6,
+      "durationSeconds": 0.96,
+      "velocity": 0.35,
+      "isMelody": false
+    },
+    {
+      "pitchMidi": 85,
+      "startTimeSeconds": 6.6,
+      "durationSeconds": 0.51,
+      "velocity": 0.7,
+      "isMelody": true
+    }
+  ]
+}

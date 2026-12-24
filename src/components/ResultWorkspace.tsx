@@ -120,6 +120,7 @@ export function ResultWorkspace({
   const parts = mappingParts(score.info);
   const sourceKey = useMemo(() => detectKey(score.rawNotes), [score.rawNotes]);
   const preserveKey = score.settings.preserveKey !== false;
+  const melodyMode = score.settings.melodyMode ?? 'full';
   const currentPitchLevel = effectivePitchLevel(score.info.transpose, preserveKey);
   const activeProfileLabel = AUDIO_PROFILES[player.settings.profile].label;
   const engineLabel =
@@ -551,6 +552,41 @@ export function ResultWorkspace({
       </div>
 
       <div className="settings-bar">
+        <div className="setting-group">
+          <span className="setting-label">识别模式</span>
+          <div className="segmented melody-mode-select" role="group" aria-label="识别模式">
+            <button
+              type="button"
+              title="只保留最可能属于主旋律的音符，尽量排除伴奏和弦与低音"
+              aria-pressed={melodyMode === 'melody'}
+              className={melodyMode === 'melody' ? 'is-active' : ''}
+              disabled={disabledControls}
+              onClick={() => {
+                if (melodyMode !== 'melody') {
+                  onSettingsChange({ ...score.settings, melodyMode: 'melody' });
+                }
+              }}
+            >
+              主旋律优先
+            </button>
+            <button
+              type="button"
+              title="保留模型检测到的全部音符（含伴奏），可手动编辑"
+              aria-pressed={melodyMode !== 'melody'}
+              className={melodyMode !== 'melody' ? 'is-active' : ''}
+              disabled={disabledControls}
+              onClick={() => {
+                if (melodyMode !== 'full') {
+                  onSettingsChange({ ...score.settings, melodyMode: 'full' });
+                }
+              }}
+            >
+              完整识别
+            </button>
+          </div>
+          <span className="setting-hint">主旋律优先会排除伴奏，更贴近你想演奏的旋律</span>
+        </div>
+
         <div className="setting-group">
           <span className="setting-label">复音上限</span>
           <div className="segmented poly-select" role="group" aria-label="复音上限">
