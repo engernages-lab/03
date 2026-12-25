@@ -30,8 +30,7 @@ import {
 import { buildScoreGroups } from './lib/scoreLayout';
 import { effectivePitchLevel } from './lib/pitch';
 import { adaptRawNotes, buildSkyStudioBytes } from './lib/sky';
-import { selectMelody, MELODY_DEFAULTS } from './lib/melody';
-import { debugTranscription, debugMelodySelection } from './lib/melodyDebug';
+import { debugTranscription } from './lib/melodyDebug';
 import { extractCrepePitch, resampleTo16k, judgeCrepeQuality } from './lib/crepeEngine';
 import {
   backupCorruptLibrary,
@@ -202,17 +201,6 @@ function App() {
     );
   }, []);
 
-  // 主旋律优先：从 rawNotes 中选出主旋律候选音符。
-  // 完整识别模式返回全部 rawNotes（保持既有行为）。
-  const applyMelodyMode = useCallback((rawNotes: RawNote[], mode: 'melody' | 'full') => {
-    if (mode !== 'melody' || !rawNotes.length) return { notes: rawNotes, selectedTimes: null };
-    const selection = selectMelody(rawNotes, MELODY_DEFAULTS);
-    const selected = selection.selectedIndices.map((i) => rawNotes[i]);
-    const selectedTimes = selected.map((n) => Math.round(n.startTimeSeconds * 1000));
-    debugMelodySelection(rawNotes, selection.selectedIndices);
-    return { notes: selected, selectedTimes };
-  }, []);
-
   const scrollToStudio = useCallback(() => {
     window.setTimeout(() => {
       document.getElementById('studio')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -283,9 +271,7 @@ function App() {
         debugTranscription(rawNotes);
 
         setStage(2, 82);
-        // 主旋律优先：默认完整识别（melodyMode 缺省 'full'），保留 rawNotes 全部；
-        // 用户可在结果区切换到「主旋律优先」后重新适配。
-        const settings = { ...DEFAULT_SETTINGS, melodyMode: 'full' as const };
+        const settings = { ...DEFAULT_SETTINGS };
         const adapted = await adaptRawNotes(
           rawNotes,
           title,
@@ -387,30 +373,20 @@ function App() {
       setAdapting(true);
       player.stop();
       try {
-        // 主旋律优先：先筛出主旋律候选，再适配；完整识别用全部 rawNotes。
-        const mode = next.melodyMode ?? 'full';
-        const { notes: sourceNotes, selectedTimes } = applyMelodyMode(current.rawNotes, mode);
-        const adapted = await adaptRawNotes(sourceNotes, current.title, current.author, next);
+        const adapted = await adaptRawNotes(current.rawNotes, current.title, current.author, next);
         patchScore(current.id, {
           notes: adapted.notes,
           info: adapted.info,
           settings: next,
-          melody:
-            mode === 'melody' && selectedTimes
-              ? { algorithm: 'salience-dp-1', selectedNoteTimes: selectedTimes }
-              : undefined,
         });
-        showToast(
-          mode === 'melody' ? '已按「主旋律优先」重新生成谱面。' : '已按新的适配设置重新生成谱面。',
-          'success',
-        );
+        showToast('已按新的适配设置重新生成谱面。', 'success');
       } catch (caught) {
         showToast(getErrorMessage(caught), 'error');
       } finally {
         setAdapting(false);
       }
     },
-    [adapting, current, applyMelodyMode, patchScore, player, showToast],
+    [adapting, current, patchScore, player, showToast],
   );
 
   const handleReset = useCallback(() => {

@@ -54,11 +54,6 @@ export type ScoreSettings = {
    */
   preserveKey?: boolean;
   /**
-   * 主旋律模式（V2.0.2）：'melody' 主旋律优先 / 'full' 完整识别。
-   * 缺省（旧数据）按 'full' 处理，保持既有行为。
-   */
-  melodyMode?: 'melody' | 'full';
-  /**
    * 扒谱模式（V2.0.2+）：'instrumental' 纯乐器 / 'vocal' 人声歌曲 / 'auto' 自动。
    * 'auto' 与缺省（旧数据）等价，保持既有 Basic Pitch 全量识别行为。
    * 'instrumental' 走 CREPE 单旋律提取（纯乐器模式）。
@@ -106,13 +101,4 @@ export type ScoreRecord = {
   info: ScoreInfo;
   settings: ScoreSettings;
   rawNotes: RawNote[];
-  /**
-   * 主旋律候选信息（V2.0.2）：仅当启用「主旋律优先」时写入。
-   * selectedNoteTimes 为相对 rawNotes 的旋律命中时间（ms）集合，
-   * 用于在重新适配/切换模式时恢复主旋律选择。
-   */
-  melody?: {
-    algorithm: string;
-    selectedNoteTimes: number[];
-  };
 };
